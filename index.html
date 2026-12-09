@@ -4,11 +4,149 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0f766e" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="פרח תחזוקה" />
   <title>פרח תחזוקה • ניהול קריאות ארצי</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f766e'/%3E%3Cpath d='M50 22c-6 0-11 5-11 11 0 4 2 7 5 9-5 1-9 6-9 11 0 6 5 11 11 11h8c6 0 11-5 11-11 0-5-4-10-9-11 3-2 5-5 5-9 0-6-5-11-11-11z' fill='%235eead4'/%3E%3Crect x='46' y='60' width='8' height='20' rx='4' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <link id="appManifestLink" rel="manifest" />
+  <link id="appleTouchIconLink" rel="apple-touch-icon" />
+  <link id="faviconLink" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f766e'/%3E%3Cpath d='M50 22c-6 0-11 5-11 11 0 4 2 7 5 9-5 1-9 6-9 11 0 6 5 11 11 11h8c6 0 11-5 11-11 0-5-4-10-9-11 3-2 5-5 5-9 0-6-5-11-11-11z' fill='%235eead4'/%3E%3Crect x='46' y='60' width='8' height='20' rx='4' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <script>
+    (function setupDynamicPwaManifest() {
+      function renderPngIcon(size, isMaskable) {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return '';
+
+          ctx.fillStyle = '#0f766e';
+          if (isMaskable) {
+            ctx.fillRect(0, 0, size, size);
+          } else {
+            const r = Math.round(size * 0.22);
+            ctx.beginPath();
+            ctx.moveTo(r, 0);
+            ctx.lineTo(size - r, 0);
+            ctx.quadraticCurveTo(size, 0, size, r);
+            ctx.lineTo(size, size - r);
+            ctx.quadraticCurveTo(size, size, size - r, size);
+            ctx.lineTo(r, size);
+            ctx.quadraticCurveTo(0, size, 0, size - r);
+            ctx.lineTo(0, r);
+            ctx.quadraticCurveTo(0, 0, r, 0);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          const grad = ctx.createRadialGradient(size * 0.3, size * 0.25, size * 0.05, size * 0.5, size * 0.5, size * 0.7);
+          grad.addColorStop(0, 'rgba(94, 234, 212, 0.28)');
+          grad.addColorStop(1, 'rgba(15, 118, 110, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, size, size);
+
+          const scaleFactor = isMaskable ? 0.68 : 0.84;
+          ctx.save();
+          ctx.translate(size / 2, size / 2);
+          ctx.scale(scaleFactor, scaleFactor);
+          ctx.translate(-size / 2, -size / 2);
+
+          // Stem
+          ctx.fillStyle = '#ffffff';
+          const stemW = size * 0.09;
+          const stemH = size * 0.24;
+          const stemX = (size - stemW) / 2;
+          const stemY = size * 0.58;
+          ctx.beginPath();
+          if (ctx.roundRect) {
+            ctx.roundRect(stemX, stemY, stemW, stemH, stemW / 2);
+          } else {
+            ctx.rect(stemX, stemY, stemW, stemH);
+          }
+          ctx.fill();
+
+          // Flower / Tree Crown
+          ctx.fillStyle = '#5eead4';
+          const circles = [
+            { x: 0.50, y: 0.33, r: 0.13 },
+            { x: 0.39, y: 0.48, r: 0.13 },
+            { x: 0.61, y: 0.48, r: 0.13 },
+            { x: 0.50, y: 0.47, r: 0.14 }
+          ];
+          circles.forEach(function(c) {
+            ctx.beginPath();
+            ctx.arc(size * c.x, size * c.y, size * c.r, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          ctx.fillStyle = '#0f766e';
+          ctx.beginPath();
+          ctx.arc(size * 0.50, size * 0.46, size * 0.045, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+          return canvas.toDataURL('image/png');
+        } catch (e) {
+          return '';
+        }
+      }
+
+      const icon192 = renderPngIcon(192, false);
+      const icon192Mask = renderPngIcon(192, true);
+      const icon512 = renderPngIcon(512, false);
+      const icon512Mask = renderPngIcon(512, true);
+
+      if (icon192) {
+        const appleIcon = document.getElementById('appleTouchIconLink');
+        if (appleIcon) appleIcon.href = icon192;
+        const favIcon = document.getElementById('faviconLink');
+        if (favIcon) {
+          favIcon.type = 'image/png';
+          favIcon.href = icon192;
+        }
+      }
+
+      const cleanUrl = window.location.origin + window.location.pathname;
+      const scopeUrl = window.location.origin + window.location.pathname.replace(/[^/]*$/, '');
+
+      const icons = [];
+      if (icon192) icons.push({ src: icon192, sizes: '192x192', type: 'image/png', purpose: 'any' });
+      if (icon192Mask) icons.push({ src: icon192Mask, sizes: '192x192', type: 'image/png', purpose: 'maskable' });
+      if (icon512) icons.push({ src: icon512, sizes: '512x512', type: 'image/png', purpose: 'any' });
+      if (icon512Mask) icons.push({ src: icon512Mask, sizes: '512x512', type: 'image/png', purpose: 'maskable' });
+
+      const manifest = {
+        id: cleanUrl,
+        name: 'פרח תחזוקה • ניהול קריאות ארצי',
+        short_name: 'פרח תחזוקה',
+        description: 'מערכת ניהול קריאות תחזוקה ארצית לעמותת פרח',
+        start_url: cleanUrl,
+        scope: scopeUrl,
+        display: 'standalone',
+        display_override: ['standalone', 'minimal-ui'],
+        orientation: 'portrait',
+        dir: 'rtl',
+        lang: 'he',
+        theme_color: '#0f766e',
+        background_color: '#f1f5f9',
+        icons: icons
+      };
+
+      try {
+        const dataManifestUrl = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
+        const linkEl = document.getElementById('appManifestLink');
+        if (linkEl) linkEl.href = dataManifestUrl;
+      } catch (e) {}
+
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('./sw.js').catch(function() {});
+        });
+      }
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -44,6 +182,12 @@
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">
+          <!-- Install App (PWA) Button -->
+          <button onclick="handleInstallAppClick()" id="headerInstallAppBtn" title="התקן כאפליקציה בטלפון" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-teal-50 text-teal-950 border border-white text-xs font-extrabold active:scale-95 transition shadow-sm">
+            <span>📲</span>
+            <span id="headerInstallAppLabel">התקן</span>
+          </button>
+
           <!-- Edit Mode Lock/Unlock Toggle Button -->
           <button onclick="handleEditModeHeaderClick()" id="editModeHeaderBtn" title="מעבר בין איש שטח, גננת/מטפלת ומנהל אזור" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-black/40 border border-white/20 text-xs font-extrabold active:scale-95 transition">
             <span id="editModeHeaderIcon">🔒</span>
@@ -1269,6 +1413,51 @@ NOTIFY pgrst, 'reload schema';</pre>
     </div>
   </div>
 
+  <!-- ==================== MODAL: INSTALL PWA HELP ==================== -->
+  <div id="installHelpModal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-lg font-extrabold text-slate-900">📲 התקנת האפליקציה בטלפון</h3>
+          <p class="text-xs text-slate-500">התקנה כאפליקציה אמיתית על מסך הבית (ללא שורת כתובת)</p>
+        </div>
+        <button type="button" onclick="closeInstallHelpModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold">✕</button>
+      </div>
+
+      <div id="installNativeReadyBox" class="hidden bg-emerald-50 border border-emerald-300 rounded-2xl p-3.5 text-center space-y-2.5">
+        <div class="text-xs font-extrabold text-emerald-950">✅ הדפדפן זיהה את האפליקציה ומוכן להתקנה מיידית!</div>
+        <button type="button" onclick="triggerNativeInstallPrompt()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm py-3 rounded-xl shadow-md transition">
+          📲 לחץ כאן להתקנה עכשיו
+        </button>
+      </div>
+
+      <div id="installInAppBrowserWarning" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-950 space-y-1.5 leading-relaxed">
+        <div class="font-extrabold text-amber-900">⚠️ פתחת את הקישור מתוך דפדפן פנימי (וואטסאפ / פייסבוק)</div>
+        <p>דפדפן פנימי של וואטסאפ לא מאפשר להתקין אפליקציות.</p>
+        <p class="font-extrabold">מה עושים?</p>
+        <ol class="list-decimal list-inside space-y-1 font-bold">
+          <li>לחץ על <b>3 הנקודות (⋮)</b> בפינה העליונה של המסך.</li>
+          <li>בחר <b>"פתח ב-Chrome"</b> (או "פתח בדפדפן").</li>
+          <li>בתוך Chrome לחץ שוב על <b>📲 התקן</b> למעלה.</li>
+        </ol>
+      </div>
+
+      <div id="installChromeManualSteps" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs text-slate-800 space-y-2 leading-relaxed">
+        <div class="font-extrabold text-slate-900">התקנה ידנית דרך תפריט Chrome באנדרואיד:</div>
+        <ol class="list-decimal list-inside space-y-1.5 font-semibold">
+          <li>ודא שהעמוד פתוח בדפדפן <b>Google Chrome</b> (ולא בתוך וואטסאפ).</li>
+          <li>לחץ על <b>3 הנקודות (⋮)</b> בפינה העליונה של Chrome.</li>
+          <li>בחר <b>"התקנת אפליקציה"</b> (או <b>"הוספה למסך הבית" ← "התקנה"</b>).</li>
+          <li>המתן 5 שניות — האייקון של <b>פרח תחזוקה</b> יופיע במסך הבית וברשימת האפליקציות.</li>
+        </ol>
+      </div>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="closeInstallHelpModal()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-3 rounded-xl transition">הבנתי, סגור</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: IMAGE LIGHTBOX ==================== -->
   <div id="imageModal" onclick="this.classList.add('hidden')" class="hidden fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
@@ -2053,7 +2242,7 @@ NOTIFY pgrst, 'reload schema';</pre>
     }
 
     function isAnyModalOpen() {
-      const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal'];
+      const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal'];
       return modalIds.some(id => {
         const el = document.getElementById(id);
         return el && !el.classList.contains('hidden');
@@ -6093,7 +6282,89 @@ NOTIFY pgrst, 'reload schema';</pre>
       a.click();
     }
 
-    window.addEventListener('DOMContentLoaded', initApp);
+    // ==================== PWA INSTALL PROMPT & HELPERS ====================
+    let deferredInstallPrompt = null;
+
+    function isAppRunningStandalone() {
+      return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+
+    function isInAppWebView() {
+      const ua = navigator.userAgent || '';
+      return /FBAN|FBAV|Instagram|WhatsApp|Line|Snapchat|Twitter|MicroMessenger/i.test(ua);
+    }
+
+    function updateInstallAppUi() {
+      const btn = document.getElementById('headerInstallAppBtn');
+      const lbl = document.getElementById('headerInstallAppLabel');
+      if (!btn) return;
+
+      if (isAppRunningStandalone()) {
+        btn.classList.add('hidden');
+        return;
+      }
+
+      btn.classList.remove('hidden');
+      if (deferredInstallPrompt) {
+        btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-300 hover:bg-amber-200 text-slate-950 border border-amber-100 text-xs font-extrabold active:scale-95 transition shadow-sm';
+        if (lbl) lbl.textContent = 'התקן אפליקציה';
+      } else {
+        btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-teal-50 text-teal-950 border border-white text-xs font-extrabold active:scale-95 transition shadow-sm';
+        if (lbl) lbl.textContent = 'התקן';
+      }
+    }
+
+    window.addEventListener('beforeinstallprompt', function(e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallAppUi();
+    });
+
+    window.addEventListener('appinstalled', function() {
+      deferredInstallPrompt = null;
+      closeInstallHelpModal();
+      updateInstallAppUi();
+    });
+
+    async function triggerNativeInstallPrompt() {
+      if (!deferredInstallPrompt) return false;
+      try {
+        deferredInstallPrompt.prompt();
+        const choiceResult = await deferredInstallPrompt.userChoice;
+        if (choiceResult && choiceResult.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          closeInstallHelpModal();
+          updateInstallAppUi();
+        }
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    async function handleInstallAppClick() {
+      if (deferredInstallPrompt) {
+        const triggered = await triggerNativeInstallPrompt();
+        if (triggered) return;
+      }
+
+      const nativeBox = document.getElementById('installNativeReadyBox');
+      const inAppWarn = document.getElementById('installInAppBrowserWarning');
+      if (nativeBox) nativeBox.classList.toggle('hidden', !deferredInstallPrompt);
+      if (inAppWarn) inAppWarn.classList.toggle('hidden', !isInAppWebView());
+      document.getElementById('installHelpModal').classList.remove('hidden');
+    }
+
+    function closeInstallHelpModal() {
+      const modal = document.getElementById('installHelpModal');
+      if (modal) modal.classList.add('hidden');
+      flushPendingSyncIfIdle();
+    }
+
+    window.addEventListener('DOMContentLoaded', function() {
+      updateInstallAppUi();
+      initApp();
+    });
   </script>
 </body>
 </html>
