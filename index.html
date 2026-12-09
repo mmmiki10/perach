@@ -194,10 +194,19 @@
   <header class="sticky top-0 z-30 bg-gradient-to-l from-teal-800 via-teal-700 to-emerald-700 text-white shadow-md">
     <div class="max-w-4xl mx-auto px-4 pt-3 pb-2.5">
       <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <div class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shadow-inner">
-            <svg class="w-5 h-5 sm:w-6 sm:h-6 text-teal-200" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 0021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.233c.55-.164 1.163-.188 1.743-.14a4.5 4.5 0 004.486-6.336l-3.276 3.277a3.004 3.004 0 01-2.25-2.25l3.276-3.276a4.5 4.5 0 00-6.336 4.486c.091 1.076-.071 2.264-.904 2.95l-.102.085m-1.745 1.437L5.909 7.5H4.5L2.25 3.75l1.5-1.5L7.5 4.5v1.409l4.26 4.26m-1.745 1.437l1.745-1.437m6.615 8.206L15.75 15.75M4.867 19.125h.008v.008h-.008v-.008z" />
+        <div class="flex items-center gap-2.5 shrink-0">
+          <div class="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shadow-inner">
+            <svg class="w-6 h-6 sm:w-7 sm:h-7" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="29" y="38" width="6" height="18" rx="3" fill="#ffffff"/>
+              <path d="M32 45C25 45 20 41 19 36C25 36 30 39 32 45Z" fill="#a7f3d0"/>
+              <path d="M32 45C39 45 44 41 45 36C39 36 34 39 32 45Z" fill="#a7f3d0"/>
+              <circle cx="32" cy="18" r="7.5" fill="#5eead4"/>
+              <circle cx="22" cy="24" r="7" fill="#34d399"/>
+              <circle cx="42" cy="24" r="7" fill="#34d399"/>
+              <circle cx="24" cy="33" r="6.5" fill="#6ee7b7"/>
+              <circle cx="40" cy="33" r="6.5" fill="#6ee7b7"/>
+              <circle cx="32" cy="28" r="8" fill="#99f6e4"/>
+              <circle cx="32" cy="27" r="3" fill="#0f766e"/>
             </svg>
           </div>
           <div class="min-w-0">
@@ -208,44 +217,44 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-1.5 shrink-0">
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 min-w-0">
           <!-- Install App (PWA) Button -->
-          <button onclick="handleInstallAppClick()" id="headerInstallAppBtn" title="התקן כאפליקציה בטלפון" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-teal-50 text-teal-950 border border-white text-xs font-extrabold active:scale-95 transition shadow-sm">
+          <button onclick="handleInstallAppClick()" id="headerInstallAppBtn" title="התקן כאפליקציה בטלפון" class="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-teal-50 text-teal-950 border border-white text-xs font-extrabold active:scale-95 transition shadow-sm">
             <span>📲</span>
             <span id="headerInstallAppLabel">התקן</span>
           </button>
 
           <!-- Edit Mode Lock/Unlock Toggle Button -->
-          <button onclick="handleEditModeHeaderClick()" id="editModeHeaderBtn" title="מעבר בין איש שטח, גננת/מטפלת ומנהל אזור" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-black/40 border border-white/20 text-xs font-extrabold active:scale-95 transition">
+          <button onclick="handleEditModeHeaderClick()" id="editModeHeaderBtn" title="מעבר בין איש שטח, גננת/מטפלת ומנהל אזור" class="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-black/40 border border-white/20 text-xs font-extrabold active:scale-95 transition">
             <span id="editModeHeaderIcon">🔒</span>
             <span id="editModeHeaderLabel">איש שטח</span>
           </button>
 
           <!-- Safety & Health Report Scanner Button -->
-          <button onclick="openReportScannerModal()" id="headerScanReportBtn" title="סריקת דוח בטיחות או בריאות וסינון אוטומטי לתחזוקה" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 border border-sky-200 text-xs font-extrabold active:scale-95 transition shadow-sm">
+          <button onclick="openReportScannerModal()" id="headerScanReportBtn" title="סריקת דוח בטיחות או בריאות וסינון אוטומטי לתחזוקה" class="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 border border-sky-200 text-xs font-extrabold active:scale-95 transition shadow-sm">
             <span>📄</span>
             <span class="hidden sm:inline">סריקת דוח</span>
           </button>
 
           <!-- WhatsApp Direct Intake & Link Button -->
-          <button onclick="openWhatsAppHubModal('intake')" id="headerWhatsAppBtn" title="קליטת תקלה מווצאפ או שליחת קישור דיווח ישיר" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 border border-emerald-200 text-xs font-extrabold active:scale-95 transition shadow-sm">
+          <button onclick="openWhatsAppHubModal('intake')" id="headerWhatsAppBtn" title="קליטת תקלה מווצאפ או שליחת קישור דיווח ישיר" class="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 border border-emerald-200 text-xs font-extrabold active:scale-95 transition shadow-sm">
             <span>💬</span>
             <span class="hidden sm:inline">וואטסאפ</span>
           </button>
 
           <!-- Shopping / Parts List Button -->
-          <button onclick="openShoppingModal()" id="headerShoppingBtn" title="רשימת הצטיידות וחלקים חסרים" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-purple-900/50 hover:bg-purple-900/70 border border-purple-300/30 text-xs font-extrabold active:scale-95 transition">
+          <button onclick="openShoppingModal()" id="headerShoppingBtn" title="רשימת הצטיידות וחלקים חסרים" class="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-purple-900/50 hover:bg-purple-900/70 border border-purple-300/30 text-xs font-extrabold active:scale-95 transition">
             <span>🛒</span>
             <span class="hidden sm:inline">הצטיידות</span>
             <span id="headerShoppingBadge" class="bg-amber-400 text-slate-950 text-[11px] font-extrabold px-1.5 py-0.2 rounded-full">0</span>
           </button>
 
-          <button onclick="handleSyncBadgeClick()" id="syncBadge" class="flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-black/25 border border-white/15 text-xs font-medium active:scale-95 transition">
+          <button onclick="handleSyncBadgeClick()" id="syncBadge" class="shrink-0 flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-black/25 border border-white/15 text-xs font-medium active:scale-95 transition">
             <span id="syncDot" class="w-2 h-2 rounded-full bg-amber-300 animate-pulse"></span>
             <span id="syncText" class="hidden md:inline">מתחבר...</span>
           </button>
 
-          <button onclick="manualRefresh()" title="רענן וסנכרן נתונים" class="p-2 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 transition">
+          <button onclick="manualRefresh()" title="רענן וסנכרן נתונים" class="shrink-0 p-2 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 transition">
             <svg id="refreshIcon" class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
             </svg>
@@ -755,9 +764,9 @@
         <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 space-y-2.5">
           <div class="flex items-center justify-between">
             <h4 class="text-sm font-extrabold text-slate-900">הוספת גן חדש עם כתובת מדויקת</h4>
-            <div class="flex gap-1.5">
+            <div class="flex flex-wrap gap-1.5 justify-end">
               <button type="button" onclick="toggleBulkPaste()" class="bg-sky-100 hover:bg-sky-200 text-sky-900 text-[11px] font-bold px-2.5 py-1 rounded-lg">📋 הדבקת רשימה</button>
-              <button type="button" onclick="clearAllGardens()" class="bg-rose-100 hover:bg-rose-200 text-rose-800 text-[11px] font-bold px-2.5 py-1 rounded-lg">נקה הכל</button>
+              <button type="button" id="restoreLastBackupBtn" onclick="restoreLastSavedBackup()" class="hidden bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-extrabold px-2.5 py-1 rounded-lg">♻️ שחזר גיבוי</button>
             </div>
           </div>
 
@@ -766,9 +775,12 @@
             <p class="text-[11px] text-slate-600 font-medium">הדבק שורה לכל גן בפורמט: <b>שם הגן - יישוב | כתובת רחוב (אופציונלי)</b></p>
             <select id="bulkRegionSelect" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold"></select>
             <textarea id="bulkGardensTextarea" rows="4" placeholder="גן שקד - אריאל | דרך הציונות 12&#10;גן רימון - שערי תקווה | רחוב הזית 4" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-semibold"></textarea>
-            <div class="flex gap-2">
-              <button type="button" onclick="applyBulkGardens(true)" class="flex-1 bg-teal-700 text-white text-xs font-bold py-2 rounded-lg">החלף רשימה</button>
-              <button type="button" onclick="applyBulkGardens(false)" class="flex-1 bg-slate-800 text-white text-xs font-bold py-2 rounded-lg">הוסף לקיימים</button>
+            <div class="space-y-2 pt-1">
+              <button type="button" onclick="applyBulkGardens(false)" class="w-full bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold py-2.5 rounded-lg shadow-sm">+ הוסף לרשימת הגנים הקיימת</button>
+              <div class="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span class="text-[10px] font-bold text-rose-700">פעולה מסוכנת (דורסת הכל):</span>
+                <button type="button" onclick="applyBulkGardens(true)" class="bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg">⚠️ החלף רשימה קיימת</button>
+              </div>
             </div>
           </div>
 
@@ -788,6 +800,10 @@
           <input id="dirGardenSearch" oninput="renderDirectoryLists()" placeholder="סנן גנים..." class="bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold w-40" />
         </div>
         <div id="gardensManageList" class="space-y-2 max-h-64 overflow-y-auto pr-0.5"></div>
+        <div class="pt-3 mt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+          <span class="text-[11px] text-slate-500 font-semibold">איפוס מלא של רשימת הגנים (דורש אישור + 5 שניות חרטה)</span>
+          <button type="button" onclick="clearAllGardens()" class="shrink-0 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-extrabold px-3 py-1.5 rounded-lg">🗑️ נקה הכל</button>
+        </div>
       </div>
 
       <!-- TAB 2: REGIONS -->
@@ -1596,6 +1612,207 @@ NOTIFY pgrst, 'reload schema';</pre>
       'ציר לשער', 'בורג ג׳מבו', 'צינור שרשורי', 'ברז כדורי',
       'לוח גבס', 'פרופיל פלדה', 'אריח אקוסטי'
     ];
+
+
+    // ==================== 5-SECOND UNDO & DELAYED CLOUD SYNC ENGINE ====================
+    const STORAGE_KEY_LAST_BACKUP = 'perach_shomron_last_backup_v5';
+    let undoSnapshot = null;
+    let undoTimerInterval = null;
+    let undoCommitTimeout = null;
+    let undoDeadlineMs = 0;
+    const UNDO_WINDOW_MS = 5000;
+
+    function cloneStateSnapshot(label) {
+      return {
+        label: label || 'בוצע שינוי',
+        timestamp: new Date().toISOString(),
+        tickets: JSON.parse(JSON.stringify(tickets)),
+        regionsList: JSON.parse(JSON.stringify(regionsList)),
+        areaManagersList: JSON.parse(JSON.stringify(areaManagersList)),
+        staffList: JSON.parse(JSON.stringify(staffList)),
+        gardensList: JSON.parse(JSON.stringify(gardensList)),
+        offlineOutbox: JSON.parse(JSON.stringify(offlineOutbox))
+      };
+    }
+
+    function savePersistentBackup(snapshot) {
+      try {
+        localStorage.setItem(STORAGE_KEY_LAST_BACKUP, JSON.stringify(snapshot));
+      } catch (e) {}
+      updateRestoreBackupButtonUi();
+    }
+
+    function updateRestoreBackupButtonUi() {
+      const btn = document.getElementById('restoreLastBackupBtn');
+      if (!btn) return;
+      let hasBackup = false;
+      try {
+        hasBackup = Boolean(localStorage.getItem(STORAGE_KEY_LAST_BACKUP));
+      } catch (e) {}
+      btn.classList.toggle('hidden', !hasBackup);
+    }
+
+    function clearUndoTimers() {
+      if (undoTimerInterval) {
+        clearInterval(undoTimerInterval);
+        undoTimerInterval = null;
+      }
+      if (undoCommitTimeout) {
+        clearTimeout(undoCommitTimeout);
+        undoCommitTimeout = null;
+      }
+    }
+
+    function hideUndoToast() {
+      clearUndoTimers();
+      const bar = document.getElementById('undoToastBar');
+      if (bar) bar.classList.add('hidden');
+    }
+
+    // If a previous undo window was still ticking when a new action starts, flush the previous outbox first
+    async function flushPreviousUndoIfPending() {
+      if (undoCommitTimeout) {
+        clearUndoTimers();
+        const bar = document.getElementById('undoToastBar');
+        if (bar) bar.classList.add('hidden');
+        undoSnapshot = null;
+        await commitOutboxNow();
+      }
+    }
+
+    async function commitOutboxNow() {
+      if (!offlineOutbox.length) return;
+      setSyncState('syncing');
+      const ok = await flushOfflineOutbox();
+      if (ok) {
+        setSyncState('online');
+      } else {
+        setSyncState('offline', 'שמור במכשיר — יסתנכרן כשתחזור הקליטה');
+      }
+    }
+
+    function startUndoWindow(snapshot, actionLabel) {
+      clearUndoTimers();
+      undoSnapshot = snapshot;
+      savePersistentBackup(snapshot);
+
+      const bar = document.getElementById('undoToastBar');
+      const lbl = document.getElementById('undoToastLabel');
+      const numEl = document.getElementById('undoCountdownNum');
+      const btnSecEl = document.getElementById('undoBtnSec');
+      const progBar = document.getElementById('undoProgressBar');
+
+      if (lbl) lbl.textContent = actionLabel || 'בוצע שינוי';
+      if (numEl) numEl.textContent = '5';
+      if (btnSecEl) btnSecEl.textContent = '5';
+      if (progBar) progBar.style.width = '100%';
+      if (bar) bar.classList.remove('hidden');
+
+      // Show pending status in sync badge while waiting 5 seconds before cloud push
+      const dot = document.getElementById('syncDot');
+      const txt = document.getElementById('syncText');
+      if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-300 animate-pulse';
+      if (txt) txt.textContent = 'ממתין 5 שנ׳...';
+
+      undoDeadlineMs = Date.now() + UNDO_WINDOW_MS;
+
+      undoTimerInterval = setInterval(() => {
+        const remainingMs = Math.max(0, undoDeadlineMs - Date.now());
+        const secLeft = Math.max(1, Math.ceil(remainingMs / 1000));
+        const pct = (remainingMs / UNDO_WINDOW_MS) * 100;
+        if (numEl) numEl.textContent = String(secLeft);
+        if (btnSecEl) btnSecEl.textContent = String(secLeft);
+        if (progBar) progBar.style.width = pct.toFixed(1) + '%';
+        if (remainingMs <= 0) {
+          clearInterval(undoTimerInterval);
+          undoTimerInterval = null;
+        }
+      }, 100);
+
+      undoCommitTimeout = setTimeout(async () => {
+        clearUndoTimers();
+        if (bar) bar.classList.add('hidden');
+        undoSnapshot = null;
+        await commitOutboxNow();
+      }, UNDO_WINDOW_MS);
+    }
+
+    async function triggerUndoAction() {
+      if (!undoSnapshot) return;
+      const snap = undoSnapshot;
+      undoSnapshot = null;
+      hideUndoToast();
+
+      tickets = snap.tickets;
+      regionsList = snap.regionsList;
+      areaManagersList = snap.areaManagersList;
+      staffList = snap.staffList;
+      gardensList = snap.gardensList;
+      offlineOutbox = snap.offlineOutbox;
+
+      saveLocalCache();
+      updateOfflineQueueBanner();
+      syncDirectoryControls();
+      renderAll();
+
+      const dirModal = document.getElementById('directoryModal');
+      if (dirModal && !dirModal.classList.contains('hidden')) {
+        renderDirectoryLists();
+      }
+
+      if (offlineOutbox.length > 0) {
+        await commitOutboxNow();
+      } else {
+        setSyncState('online');
+      }
+    }
+
+    async function restoreLastSavedBackup() {
+      if (!isManagerMode()) return;
+      let raw = null;
+      try {
+        raw = localStorage.getItem(STORAGE_KEY_LAST_BACKUP);
+      } catch (e) {}
+      if (!raw) {
+        alert('לא נמצא גיבוי קודם בזיכרון המכשיר.');
+        return;
+      }
+      let snap = null;
+      try {
+        snap = JSON.parse(raw);
+      } catch (e) {
+        alert('קובץ הגיבוי המקומי פגום.');
+        return;
+      }
+      const gCount = Array.isArray(snap.gardensList) ? snap.gardensList.length : 0;
+      const tCount = Array.isArray(snap.tickets) ? snap.tickets.length : 0;
+      if (!confirm(`לשחזר את הגיבוי האחרון שנשמר במכשיר?\n(${gCount} גנים ו-${tCount} קריאות)`)) {
+        return;
+      }
+
+      await flushPreviousUndoIfPending();
+      const beforeRestoreSnap = cloneStateSnapshot('לפני שחזור גיבוי');
+
+      tickets = Array.isArray(snap.tickets) ? snap.tickets : tickets;
+      regionsList = Array.isArray(snap.regionsList) ? snap.regionsList : regionsList;
+      areaManagersList = Array.isArray(snap.areaManagersList) ? snap.areaManagersList : areaManagersList;
+      staffList = Array.isArray(snap.staffList) ? snap.staffList : staffList;
+      gardensList = Array.isArray(snap.gardensList) ? snap.gardensList : gardensList;
+
+      const nowIso = new Date().toISOString();
+      const payload = [
+        { key: 'regions', value: regionsList, updated_at: nowIso },
+        { key: 'area_managers', value: areaManagersList, updated_at: nowIso },
+        { key: 'gardens', value: gardensList, updated_at: nowIso },
+        { key: 'staff', value: staffList, updated_at: nowIso }
+      ];
+      enqueueOfflineOp({ type: 'upsert_directory', key: 'directory_bundle', payload });
+      saveLocalCache();
+      syncDirectoryControls();
+      renderDirectoryLists();
+      renderAll();
+      startUndoWindow(beforeRestoreSnap, `שוחזרו ${gCount} גנים מהגיבוי`);
+    }
 
     // ==================== 2-MODE EDIT & PIN SECURITY ====================
     function isManagerMode() {
@@ -2595,7 +2812,7 @@ NOTIFY pgrst, 'reload schema';</pre>
       }
     }
 
-    async function persistDirectoryState() {
+    async function persistDirectoryState(undoSnapshotToUse = null, actionLabel = 'עודכנו הגדרות המערכת') {
       const nowIso = new Date().toISOString();
       const payload = [
         { key: 'regions', value: regionsList, updated_at: nowIso },
@@ -2608,13 +2825,11 @@ NOTIFY pgrst, 'reload schema';</pre>
       saveLocalCache();
       syncDirectoryControls();
       renderAll();
-      setSyncState('syncing');
 
-      const ok = await flushOfflineOutbox();
-      if (ok) {
-        setSyncState('online');
+      if (undoSnapshotToUse) {
+        startUndoWindow(undoSnapshotToUse, actionLabel);
       } else {
-        setSyncState('offline', 'שמור מקומית בתור הסנכרון');
+        await commitOutboxNow();
       }
     }
 
@@ -2967,6 +3182,7 @@ NOTIFY pgrst, 'reload schema';</pre>
     }
 
     function renderDirectoryLists() {
+      updateRestoreBackupButtonUi();
       const regions = getAllRegions();
 
       const regionOpts = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
@@ -3067,19 +3283,23 @@ NOTIFY pgrst, 'reload schema';</pre>
 
     async function addRegionItem() {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('נוסף אזור חדש');
       const inp = document.getElementById('newRegionNameInput');
       const val = inp.value.trim();
       if (!val) return;
       if (!regionsList.includes(val)) {
         regionsList.push(val);
         renderDirectoryLists();
-        await persistDirectoryState();
+        await persistDirectoryState(snap, `נוסף אזור: ${val}`);
       }
       inp.value = '';
     }
 
     async function renameRegionItem(idx) {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('שונה שם אזור');
       const inp = document.getElementById('regionEditInput-' + idx);
       const newName = inp.value.trim();
       const oldName = regionsList[idx];
@@ -3089,22 +3309,26 @@ NOTIFY pgrst, 'reload schema';</pre>
       gardensList = gardensList.map(g => g.region === oldName ? { ...g, region: newName } : g);
       areaManagersList = areaManagersList.map(m => m.region === oldName ? { ...m, region: newName } : m);
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `שונה שם אזור ל-${newName}`);
     }
 
     async function removeRegionItem(idx) {
       if (!isManagerMode() || regionsList.length <= 1) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('נמחק אזור');
       const removed = regionsList[idx];
       regionsList.splice(idx, 1);
       const fallback = regionsList[0];
       gardensList = gardensList.map(g => g.region === removed ? { ...g, region: fallback } : g);
       areaManagersList = areaManagersList.map(m => m.region === removed ? { ...m, region: fallback } : m);
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `נמחק אזור: ${removed}`);
     }
 
     async function addAreaManager() {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('נוסף מנהל אזור');
       const nameInp = document.getElementById('newManagerNameInput');
       const regSel = document.getElementById('newManagerRegionSelect');
       const name = nameInp.value.trim();
@@ -3116,11 +3340,13 @@ NOTIFY pgrst, 'reload schema';</pre>
       });
       nameInp.value = '';
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `נוסף מנהל אזור: ${name}`);
     }
 
     async function updateAreaManager(idx) {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('עודכן מנהל אזור');
       const nameInp = document.getElementById('mgrNameEdit-' + idx);
       const regSel = document.getElementById('mgrRegEdit-' + idx);
       const name = nameInp.value.trim();
@@ -3131,33 +3357,39 @@ NOTIFY pgrst, 'reload schema';</pre>
         region: regSel.value
       };
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `עודכן מנהל אזור: ${name}`);
     }
 
     async function removeAreaManager(idx) {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('הוסר מנהל אזור');
       const removed = areaManagersList[idx];
       areaManagersList.splice(idx, 1);
       if (removed && selectedManagerView === removed.id) selectedManagerView = 'ALL';
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `הוסר מנהל אזור: ${removed ? removed.name : ''}`);
     }
 
     async function addStaffMember() {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('נוסף איש שטח');
       const inp = document.getElementById('newStaffNameInput');
       const val = inp.value.trim();
       if (!val) return;
       if (!staffList.includes(val)) {
         staffList.push(val);
         renderDirectoryLists();
-        await persistDirectoryState();
+        await persistDirectoryState(snap, `נוסף איש שטח: ${val}`);
       }
       inp.value = '';
     }
 
     async function renameStaffMember(idx) {
       if (!isManagerMode()) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('עודכן איש שטח');
       const inp = document.getElementById('staffEditInput-' + idx);
       const newName = inp.value.trim();
       const oldName = staffList[idx];
@@ -3167,17 +3399,19 @@ NOTIFY pgrst, 'reload schema';</pre>
       if (selectedTechView === oldName) selectedTechView = newName;
       tickets = tickets.map(t => t.assigned_to === oldName ? { ...t, assigned_to: newName } : t);
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `עודכן איש שטח: ${newName}`);
       await sb.from('tickets').update({ assigned_to: newName }).eq('assigned_to', oldName);
     }
 
     async function removeStaffMember(idx) {
       if (!isManagerMode() || staffList.length <= 1) return;
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot('הוסר איש שטח');
       const removed = staffList[idx];
       staffList.splice(idx, 1);
       if (selectedTechView === removed) selectedTechView = 'ALL';
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `הוסר איש שטח: ${removed}`);
     }
 
     function toggleBulkPaste() {
@@ -3190,6 +3424,14 @@ NOTIFY pgrst, 'reload schema';</pre>
       const selectedRegion = document.getElementById('bulkRegionSelect').value || regionsList[0] || 'השומרון';
       const lines = raw.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
       if (!lines.length) return;
+
+      if (replaceAll && gardensList.length > 0) {
+        const ok = confirm(`⚠️ אזהרה: פעולת "החלף רשימה" תמחק את כל ${gardensList.length} הגנים הקיימים ותחליף אותם ב-${lines.length} גנים חדשים.\n\nהאם להמשיך? (תהיה לך אפשרות לבטל תוך 5 שניות)`);
+        if (!ok) return;
+      }
+
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot(replaceAll ? `הוחלפה רשימת הגנים (${lines.length} גנים)` : `נוספו ${lines.length} גנים לרשימה`);
 
       const parsedNew = lines.map((line, i) => {
         const [leftPart, addrPart] = line.split('|').map(s => (s || '').trim());
@@ -3214,14 +3456,22 @@ NOTIFY pgrst, 'reload schema';</pre>
       document.getElementById('bulkGardensTextarea').value = '';
       document.getElementById('bulkPasteBox').classList.add('hidden');
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, replaceAll ? `הוחלפה רשימת הגנים (${parsedNew.length} גנים)` : `נוספו ${parsedNew.length} גנים`);
     }
 
     async function clearAllGardens() {
       if (!isManagerMode()) return;
+      if (!gardensList.length) return;
+
+      const ok = confirm(`⚠️ אזהרה חמורה: פעולה זו תמחק את כל ${gardensList.length} הגנים מהרשימה!\n\nהאם אתה בטוח שברצונך לנקות הכל? (תהיה לך אפשרות של 5 שניות להתחרט)`);
+      if (!ok) return;
+
+      await flushPreviousUndoIfPending();
+      const prevCount = gardensList.length;
+      const snap = cloneStateSnapshot(`נמחקו ${prevCount} גנים`);
       gardensList = [];
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `נמחקו ${prevCount} גנים מהרשימה`);
     }
 
     async function addGardenItem() {
@@ -3233,6 +3483,10 @@ NOTIFY pgrst, 'reload schema';</pre>
 
       const rawName = nameInp.value.trim();
       if (!rawName) return;
+
+      await flushPreviousUndoIfPending();
+      const snap = cloneStateSnapshot(`נוסף גן: ${rawName}`);
+
       const town = townInp.value.trim() || extractTownFromGardenLabel(rawName) || 'כללי';
       const region = regSel.value || inferRegionFromTown(town);
       const address = addrInp.value.trim();
@@ -3251,14 +3505,20 @@ NOTIFY pgrst, 'reload schema';</pre>
       townInp.value = '';
       addrInp.value = '';
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `נוסף גן: ${rawName}`);
     }
 
     async function removeGardenById(id) {
       if (!isManagerMode()) return;
+      const target = gardensList.find(g => g.id === id);
+      if (!target) return;
+
+      await flushPreviousUndoIfPending();
+      const label = gardenDisplayTitle(target);
+      const snap = cloneStateSnapshot(`נמחק גן: ${label}`);
       gardensList = gardensList.filter(g => g.id !== id);
       renderDirectoryLists();
-      await persistDirectoryState();
+      await persistDirectoryState(snap, `נמחק גן: ${label}`);
     }
 
     // ==================== GARDEN NAME, ADDRESS & GPS EDITOR (REQUIRES MANAGER EDIT MODE) ====================
@@ -3378,6 +3638,8 @@ NOTIFY pgrst, 'reload schema';</pre>
       if (!isManagerMode()) return;
       const idx = gardensList.findIndex(g => g.id === activeAddressGardenId);
       if (idx < 0) return;
+      await flushPreviousUndoIfPending();
+      const addrUndoSnap = cloneStateSnapshot('עודכנו פרטי גן');
 
       const oldGarden = { ...gardensList[idx] };
       const rawNewName = document.getElementById('amNameInput').value.trim() || oldGarden.name;
@@ -3490,7 +3752,7 @@ NOTIFY pgrst, 'reload schema';</pre>
         renderDirectoryLists();
       }
 
-      await persistDirectoryState();
+      await persistDirectoryState(addrUndoSnap, `עודכן גן: ${unifiedKindergartenTitle}`);
 
       if (activeWorkTicketId) {
         const nav = buildNavigationInfo(finalSavedGarden, unifiedKindergartenTitle, unifiedTown);
@@ -4767,12 +5029,17 @@ NOTIFY pgrst, 'reload schema';</pre>
       setTimeout(() => icon.classList.remove('animate-spin'), 400);
     }
 
-    async function saveTicket(ticketObj) {
+    async function saveTicket(ticketObj, undoLabel = '') {
+      await flushPreviousUndoIfPending();
+      const idx = tickets.findIndex(t => t.id === ticketObj.id);
+      const isNew = idx < 0;
+      const defaultLabel = undoLabel || (isNew ? `נפתחה קריאה: ${ticketObj.title}` : `עודכנה קריאה: ${ticketObj.title}`);
+      const snap = cloneStateSnapshot(defaultLabel);
+
       const enriched = {
         ...ticketObj,
         created_at: ticketObj.created_at || new Date().toISOString()
       };
-      const idx = tickets.findIndex(t => t.id === enriched.id);
       if (idx >= 0) {
         tickets[idx] = enriched;
       } else {
@@ -4799,14 +5066,7 @@ NOTIFY pgrst, 'reload schema';</pre>
       saveLocalCache();
       syncDirectoryControls();
       renderAll();
-      setSyncState('syncing');
-
-      const ok = await flushOfflineOutbox();
-      if (ok) {
-        setSyncState('online');
-      } else {
-        setSyncState('offline', 'שמור במכשיר — יסתנכרן כשתחזור הקליטה');
-      }
+      startUndoWindow(snap, defaultLabel);
     }
 
     // ==================== VIEW MODE DIRECT STATUS ACTIONS (NO PIN REQUIRED) ====================
@@ -6063,6 +6323,13 @@ NOTIFY pgrst, 'reload schema';</pre>
 
     async function deleteActiveTicket() {
       if (!isManagerMode() || !activeWorkTicketId) return;
+      const targetTicket = tickets.find(t => t.id === activeWorkTicketId);
+      if (!targetTicket) return;
+
+      await flushPreviousUndoIfPending();
+      const label = `נמחקה קריאה: ${targetTicket.title}`;
+      const snap = cloneStateSnapshot(label);
+
       const toDelete = activeWorkTicketId;
       tickets = tickets.filter(t => t.id !== toDelete);
       enqueueOfflineOp({ type: 'delete_ticket', key: toDelete });
@@ -6070,14 +6337,7 @@ NOTIFY pgrst, 'reload schema';</pre>
       closeWorkModal();
       syncDirectoryControls();
       renderAll();
-      setSyncState('syncing');
-
-      const ok = await flushOfflineOutbox();
-      if (ok) {
-        setSyncState('online');
-      } else {
-        setSyncState('offline', 'המחיקה תסונכרן כשתחזור הקליטה');
-      }
+      startUndoWindow(snap, label);
     }
 
     function selectWorkStatus(st) {
@@ -6393,5 +6653,27 @@ NOTIFY pgrst, 'reload schema';</pre>
       initApp();
     });
   </script>
+
+  <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
+  <div id="undoToastBar" class="hidden fixed bottom-4 left-4 right-4 z-[60] max-w-lg mx-auto">
+    <div class="bg-slate-900 text-white rounded-2xl p-3.5 shadow-2xl border border-slate-700 space-y-2">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-8 h-8 shrink-0 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center text-base font-extrabold">↩️</span>
+          <div class="min-w-0">
+            <div id="undoToastLabel" class="text-xs sm:text-sm font-extrabold text-white truncate">בוצע שינוי</div>
+            <div class="text-[11px] text-slate-300">הסנכרון לענן מושהה ל-<span id="undoCountdownNum" class="font-extrabold text-amber-300">5</span> שניות</div>
+          </div>
+        </div>
+        <button type="button" onclick="triggerUndoAction()" class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-extrabold text-xs sm:text-sm px-3.5 py-2 rounded-xl shadow transition">
+          ↩️ בטל פעולה (<span id="undoBtnSec">5</span>)
+        </button>
+      </div>
+      <div class="w-full bg-slate-700 h-1.5 rounded-full overflow-hidden">
+        <div id="undoProgressBar" class="bg-amber-400 h-full rounded-full transition-all duration-100" style="width: 100%"></div>
+      </div>
+    </div>
+  </div>
+
 </body>
 </html>
