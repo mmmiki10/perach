@@ -1000,20 +1000,38 @@ function extractTownFromAddress(address) {
 
 function extractTownFromGardenLabel(label, address = '') {
   const s = String(label || '').trim();
-  // Support hyphen (-), en-dash (–), and em-dash (—) surrounded by spaces or standalone
+  const knownTowns = [
+    ...SHOMRON_TOWNS,
+    'אלעד', 'ראש העין', 'תל אביב', 'בת ים', 'גבעתיים', 'גבעת שמואל', 'כפר האורנים',
+    'רעננה', 'יהוד', 'באר יעקב', 'נס ציונה', 'יבנה', 'חריש', 'טבריה',
+    'זכרון יעקב', 'פרדס חנה', 'נתניה', 'אלון שבות', 'ביתר עילית', 'גבעת זאב',
+    'אופקים', 'שדרות', 'חוף אשקלון', 'קצרין', 'ירושלים', 'פתח תקווה'
+  ];
+
+  // If label has "(יישוב: ...)", extract the city inside parentheses
+  const parenTownMatch = s.match(/\(יישוב:\s*([^)]+)\)/);
+  if (parenTownMatch && parenTownMatch[1]) {
+    return parenTownMatch[1].trim();
+  }
+
+  // Check dash splitters only when the right side is a real city name (not an address/note)
   const dashSplitters = [' – ', ' — ', ' - ', '–', '—', '-'];
   for (const sep of dashSplitters) {
     if (s.includes(sep)) {
       const parts = s.split(sep);
       const candidate = parts[parts.length - 1].trim();
-      if (candidate) return candidate;
+      if (candidate && knownTowns.includes(candidate)) {
+        return candidate;
+      }
     }
   }
+
   if (address) {
     const fromAddr = extractTownFromAddress(address);
     if (fromAddr) return fromAddr;
   }
-  for (const town of SHOMRON_TOWNS) {
+
+  for (const town of knownTowns) {
     if (s.includes(town)) return town;
   }
   return '';
@@ -1021,6 +1039,7 @@ function extractTownFromGardenLabel(label, address = '') {
 
 function stripTownSuffix(name, town) {
   let n = String(name || '').trim();
+  n = n.replace(/\s*\(יישוב:\s*[^)]+\)\s*$/i, '').trim();
   const t = String(town || '').trim();
   if (t && t !== 'כללי') {
     const suffixes = [' - ' + t, ' – ' + t, ' — ' + t, '-' + t, '–' + t, '—' + t, ', ' + t, ',' + t, ' (' + t + ')', ' ' + t];
@@ -1036,9 +1055,22 @@ function stripTownSuffix(name, town) {
 
 function normalizeGarden(item, idx = 0) {
   if (typeof item === 'string') {
-    const [leftPart, addrPart] = item.split('|').map(s => (s || '').trim());
-    const cleanLeft = leftPart || item.trim();
-    const cleanAddr = addrPart || '';
+    let [leftPart, addrPart] = item.split('|').map(s => (s || '').trim());
+    let cleanLeft = leftPart || item.trim();
+    let cleanAddr = addrPart || '';
+
+    // If user pasted "מעון יום שיקומי — פארן 4 (יישוב: יבנה)" without '|', split address from ' — ' when right part isn't just a city name
+    if (!cleanAddr && cleanLeft.includes(' — ')) {
+      const idxDash = cleanLeft.lastIndexOf(' — ');
+      const rightSide = cleanLeft.slice(idxDash + 3).trim();
+      const rightTown = extractTownFromGardenLabel(rightSide, '');
+      const rightNoParen = rightSide.replace(/\s*\(יישוב:\s*[^)]+\)\s*$/i, '').trim();
+      if (rightTown && rightNoParen && rightNoParen !== rightTown) {
+        cleanAddr = rightSide;
+        cleanLeft = cleanLeft.slice(0, idxDash).trim();
+      }
+    }
+
     const town = extractTownFromGardenLabel(cleanLeft, cleanAddr) || 'כללי';
     const cleanName = stripTownSuffix(cleanLeft, town) || cleanLeft;
     return {
@@ -2370,15 +2402,27 @@ async function applyBulkGardens(replaceAll) {
   const snap = cloneStateSnapshot(replaceAll ? `הוחלפה רשימת הגנים (${lines.length} גנים)` : `נוספו ${lines.length} גנים לרשימה`);
 
   const parsedNew = lines.map((line, i) => {
-    const [leftPart, addrPart] = line.split('|').map(s => (s || '').trim());
-    const town = extractTownFromGardenLabel(leftPart, addrPart) || 'כללי';
-    const cleanName = stripTownSuffix(leftPart, town) || leftPart;
+    let [leftPart, addrPart] = line.split('|').map(s => (s || '').trim());
+    let cleanLeft = leftPart || line;
+    let cleanAddr = addrPart || '';
+    if (!cleanAddr && cleanLeft.includes(' — ')) {
+      const idxDash = cleanLeft.lastIndexOf(' — ');
+      const rightSide = cleanLeft.slice(idxDash + 3).trim();
+      const rightTown = extractTownFromGardenLabel(rightSide, '');
+      const rightNoParen = rightSide.replace(/\s*\(יישוב:\s*[^)]+\)\s*$/i, '').trim();
+      if (rightTown && rightNoParen && rightNoParen !== rightTown) {
+        cleanAddr = rightSide;
+        cleanLeft = cleanLeft.slice(0, idxDash).trim();
+      }
+    }
+    const town = extractTownFromGardenLabel(cleanLeft, cleanAddr) || 'כללי';
+    const cleanName = stripTownSuffix(cleanLeft, town) || cleanLeft;
     return {
       id: makeId('g' + i),
       name: cleanName,
       town,
       region: selectedRegion,
-      address: addrPart || '',
+      address: cleanAddr,
       lat: null,
       lng: null
     };
