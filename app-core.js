@@ -95,6 +95,7 @@ let draftGardenLat = null;
 let draftGardenLng = null;
 
 let isSyncingNow = false;
+let hasCompletedInitialCloudSync = false;
 let pendingBackgroundSync = false;
 
 const PRESET_MATERIALS = [
@@ -1127,6 +1128,7 @@ function getTownsForRegion(regionFilter = 'ALL') {
 }
 
 function loadLocalCache() {
+  loadTeamLeadAlertConfig();
   gardensList = DEFAULT_GARDEN_STRINGS.map((s, i) => normalizeGarden(s, i));
 
   try {
@@ -1189,6 +1191,167 @@ function saveLocalCache() {
   localStorage.setItem(STORAGE_KEY_TEACHER_PIN, currentTeacherPin);
 }
 
+
+// ==================== URGENT TICKET ALERT FOR TEAM LEAD ====================
+const STORAGE_KEY_TEAM_LEAD_ALERT = 'perach_shomron_team_lead_alert_v1';
+const SEEN_URGENT_TICKETS_KEY = 'perach_shomron_seen_urgent_v1';
+let teamLeadAlertConfig = { name: 'מיכאל', phone: '' };
+let notifiedUrgentIds = new Set();
+
+function loadTeamLeadAlertConfig() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_TEAM_LEAD_ALERT);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        teamLeadAlertConfig = {
+          name: String(parsed.name || 'מיכאל').trim(),
+          phone: String(parsed.phone || '').trim()
+        };
+      }
+    }
+    const seenRaw = sessionStorage.getItem(SEEN_URGENT_TICKETS_KEY);
+    if (seenRaw) {
+      const arr = JSON.parse(seenRaw);
+      if (Array.isArray(arr)) notifiedUrgentIds = new Set(arr);
+    }
+  } catch (e) {}
+  syncTeamLeadAlertInputs();
+}
+
+function syncTeamLeadAlertInputs() {
+  const nameInp = document.getElementById('teamLeadNameInput');
+  const phoneInp = document.getElementById('teamLeadPhoneInput');
+  if (nameInp && document.activeElement !== nameInp) nameInp.value = teamLeadAlertConfig.name || '';
+  if (phoneInp && document.activeElement !== phoneInp) phoneInp.value = teamLeadAlertConfig.phone || '';
+}
+
+function saveTeamLeadAlertConfig() {
+  const nameInp = document.getElementById('teamLeadNameInput');
+  const phoneInp = document.getElementById('teamLeadPhoneInput');
+  teamLeadAlertConfig = {
+    name: (nameInp ? nameInp.value : teamLeadAlertConfig.name).trim() || 'ראש צוות',
+    phone: (phoneInp ? phoneInp.value : teamLeadAlertConfig.phone).trim()
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY_TEAM_LEAD_ALERT, JSON.stringify(teamLeadAlertConfig));
+  } catch (e) {}
+}
+
+function markUrgentTicketNotified(ticketId) {
+  notifiedUrgentIds.add(ticketId);
+  try {
+    sessionStorage.setItem(SEEN_URGENT_TICKETS_KEY, JSON.stringify(Array.from(notifiedUrgentIds)));
+  } catch (e) {}
+}
+
+function normalizeIsraeliPhoneForWa(rawPhone) {
+  const digits = String(rawPhone || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('972')) return digits;
+  if (digits.startsWith('0')) return '972' + digits.slice(1);
+  return '972' + digits;
+}
+
+function playUrgentChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.46);
+  } catch (e) {}
+}
+
+async function enableBrowserUrgentNotifications() {
+  if (!('Notification' in window)) {
+    alert('הדפדפן במכשיר זה אינו תומך בהתראות מערכת, אך התראות בתוך האפליקציה ובוואטסאפ פעילות.');
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm === 'granted') {
+    alert('✅ התראות קריאות דחופות לראש צוות הופעלו במכשיר!');
+  } else {
+    alert('ההתראה נחסמה בדפדפן. ניתן לאפשר אותה בהגדרות הדפדפן או להשתמש בכפתור הוואטסאפ.');
+  }
+}
+
+function buildUrgentTeamLeadMessage(ticketObj) {
+  const ctx = resolveTicketContext(ticketObj);
+  const leadName = teamLeadAlertConfig.name || 'ראש צוות';
+  const nav = buildNavigationInfo(ctx.garden, ticketObj.kindergarten, ctx.town);
+  const lines = [
+    `🚨 *התראת קריאה דחופה ל${leadName} • עמותת פרח*`,
+    `🏫 *גן:* ${ticketObj.kindergarten} (${ctx.town} • ${ctx.region})`,
+    `🔧 *תקלה:* ${ticketObj.title}`,
+    `👷 *משויך:* ${ticketObj.assigned_to || 'לא משויך'}`
+  ];
+  if (ticketObj.description) lines.push(`📝 *פירוט:* ${ticketObj.description}`);
+  if (nav.hasExact) lines.push(`🧭 *Waze:* ${nav.wazeUrl}`);
+  return lines.join('\n');
+}
+
+function openUrgentWhatsAppForTicket(ticketId) {
+  const t = tickets.find(x => x.id === ticketId);
+  if (!t) return;
+  const msg = buildUrgentTeamLeadMessage(t);
+  const waPhone = normalizeIsraeliPhoneForWa(teamLeadAlertConfig.phone);
+  const url = waPhone
+    ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
+    : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  window.open(url, '_blank');
+}
+
+function dismissUrgentLeadAlert() {
+  const banner = document.getElementById('urgentLeadAlertBanner');
+  if (banner) banner.classList.add('hidden');
+}
+
+function dispatchUrgentTicketAlert(ticketObj, options = {}) {
+  if (!ticketObj || ticketObj.priority !== 'דחופה' || ticketObj.status === 'טופלה') return;
+  const force = Boolean(options.force);
+  if (!force && notifiedUrgentIds.has(ticketObj.id)) return;
+  markUrgentTicketNotified(ticketObj.id);
+
+  const ctx = resolveTicketContext(ticketObj);
+  const leadName = teamLeadAlertConfig.name || 'ראש צוות';
+  const banner = document.getElementById('urgentLeadAlertBanner');
+  const titleEl = document.getElementById('urgentLeadAlertTitle');
+  const descEl = document.getElementById('urgentLeadAlertDesc');
+  const waBtn = document.getElementById('urgentLeadWhatsAppBtn');
+
+  if (titleEl) titleEl.textContent = `🚨 קריאה דחופה נכנסה — נשלחה התראה ל${leadName}!`;
+  if (descEl) descEl.textContent = `🏫 ${ticketObj.kindergarten} (${ctx.town} • ${ctx.region}) • ${ticketObj.title}`;
+  if (waBtn) {
+    waBtn.onclick = () => openUrgentWhatsAppForTicket(ticketObj.id);
+  }
+  if (banner) banner.classList.remove('hidden');
+
+  playUrgentChime();
+
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification(`🚨 קריאה דחופה ל${leadName}`, {
+        body: `${ticketObj.kindergarten} (${ctx.town}) — ${ticketObj.title}`,
+        tag: `urgent-ticket-${ticketObj.id}`
+      });
+    }
+  } catch (e) {}
+
+  if (options.autoOpenWhatsApp) {
+    setTimeout(() => openUrgentWhatsAppForTicket(ticketObj.id), 250);
+  }
+}
+
 async function syncFromCloud(seedIfEmpty = false) {
   if (isSyncingNow) return;
   isSyncingNow = true;
@@ -1220,11 +1383,20 @@ async function syncFromCloud(seedIfEmpty = false) {
     }
 
     if (Array.isArray(ticketsRes.data)) {
+      const prevIds = new Set(tickets.map(x => x.id));
       tickets = ticketsRes.data.map(t => ({
         ...t,
         town: t.town || extractTownFromGarden(t.kindergarten),
         materials: Array.isArray(t.materials) ? t.materials : []
       }));
+      if (hasCompletedInitialCloudSync) {
+        tickets.forEach(t => {
+          if (!prevIds.has(t.id) && t.priority === 'דחופה' && t.status !== 'טופלה') {
+            dispatchUrgentTicketAlert(t);
+          }
+        });
+      }
+      hasCompletedInitialCloudSync = true;
     }
 
     if (configRes.error) {

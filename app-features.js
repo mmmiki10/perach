@@ -1275,6 +1275,13 @@ async function saveTicket(ticketObj, undoLabel = '') {
   saveLocalCache();
   syncDirectoryControls();
   renderAll();
+  if (enriched.priority === 'דחופה' && enriched.status !== 'טופלה') {
+    const prevObj = idx >= 0 ? snap.tickets[idx] : null;
+    const becameUrgent = !prevObj || prevObj.priority !== 'דחופה';
+    if (becameUrgent) {
+      dispatchUrgentTicketAlert(enriched);
+    }
+  }
   startUndoWindow(snap, defaultLabel);
 }
 

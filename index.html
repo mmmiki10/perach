@@ -207,6 +207,24 @@
     </div>
   </div>
 
+  <!-- Urgent Ticket Alert Banner for Team Lead -->
+  <div id="urgentLeadAlertBanner" class="hidden max-w-4xl mx-auto px-4 pt-3">
+    <div class="bg-rose-700 text-white rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-lg border-2 border-rose-300">
+      <div class="text-xs sm:text-sm leading-relaxed">
+        <strong id="urgentLeadAlertTitle" class="block font-extrabold">🚨 קריאה דחופה נכנסה לראש הצוות!</strong>
+        <span id="urgentLeadAlertDesc"></span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="urgentLeadWhatsAppBtn" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
+          💬 וואטסאפ לראש צוות
+        </button>
+        <button type="button" onclick="dismissUrgentLeadAlert()" class="bg-white/20 hover:bg-white/30 text-white text-xs font-extrabold px-2.5 py-1.5 rounded-xl transition">
+          ✕
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- WhatsApp Auto-Intake Confirmation Banner -->
   <div id="waAutoBanner" class="hidden max-w-4xl mx-auto px-4 pt-3">
     <div class="bg-emerald-700 text-white rounded-2xl p-3 flex items-center justify-between gap-3 shadow-md border border-emerald-400/40">
@@ -722,6 +740,18 @@
             <input id="newManagerNameInput" placeholder="שם מנהל האזור..." class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
             <select id="newManagerRegionSelect" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"></select>
             <button type="button" onclick="addAreaManager()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl">+ הוסף מנהל אזור</button>
+          </div>
+          <div class="bg-rose-50/80 border border-rose-200 rounded-xl p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-rose-950">🚨 התראת קריאה דחופה לראש צוות</span>
+              <button type="button" onclick="enableBrowserUrgentNotifications()" class="bg-white hover:bg-rose-100 text-rose-900 border border-rose-300 text-[11px] font-extrabold px-2.5 py-1 rounded-lg transition">
+                🔔 הפעל התראות מכשיר
+              </button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="teamLeadNameInput" oninput="saveTeamLeadAlertConfig()" placeholder="שם ראש הצוות (למשל: מיכאל)" class="bg-white border border-rose-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
+              <input id="teamLeadPhoneInput" oninput="saveTeamLeadAlertConfig()" placeholder="נייד ראש צוות לוואטסאפ (למשל: 0501234567)" class="bg-white border border-rose-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" dir="ltr" />
+            </div>
           </div>
           <div id="managersManageList" class="space-y-2 pt-1"></div>
         </div>
@@ -1400,8 +1430,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v2"></script>
-  <script src="app-features.js?v=perach-split-v2"></script>
+  <script src="app-core.js?v=perach-split-v3"></script>
+  <script src="app-features.js?v=perach-split-v3"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-4 left-4 right-4 z-[60] max-w-lg mx-auto">
