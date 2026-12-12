@@ -31,7 +31,7 @@ let unlockTargetLocked = false;
 let pendingEditAction = null;
 let changePinTarget = 'teacher';
 
-const DEFAULT_REGIONS = ['השומרון', 'מרכז', 'שרון', 'ירושלים והסביבה', 'צפון', 'דרום'];
+const DEFAULT_REGIONS = ['השומרון', 'אלעד', 'מרכז', 'שרון', 'ירושלים והסביבה', 'צפון', 'דרום'];
 const DEFAULT_MANAGERS = [
   { id: 'am-1', name: 'מיכאל', region: 'השומרון' }
 ];
@@ -62,7 +62,22 @@ const DEFAULT_GARDEN_STRINGS = [
   'גן סיגלית - שערי תקווה',
   'גן יסמין - ברוכין',
   'גן לבנה - יקיר',
-  'גן צבר - שבי שומרון'
+  'גן צבר - שבי שומרון',
+  'מעון יום שיקומי – אלעד | הר"ן 13',
+  'גני שפה – אלעד | ר\' מאיר 7, ניסים גאון 43, שמעון הצדיק 21, בן עוזיאל 12, שמעון הצדיק 10, יהודה הנשיא 53',
+  'גני שיקום – אלעד | יהודה הנשיא 53',
+  'גני מש"ה – אלעד | רשב"י 25, ר\' מאיר 7',
+  'גני תקשורת – אלעד | יהודה הנשיא 53, יהודה הנשיא 81',
+  'בית ספר שירת שרה – אלעד | יהודה הנשיא 53',
+  'בית ספר שירת שרה לקויות למידה – אלעד | יהודה הנשיא 53',
+  'ת"ת תורת חסד תקשורת – אלעד | יהודה הנשיא 53',
+  'בית ספר שירת שרה תקשורת – אלעד | יהודה הנשיא 53',
+  'ת"ת תורת חסד – אלעד | יהודה הנשיא 53',
+  'בית ספר אור החינוך – אלעד | יהודה הנשיא 53',
+  'בית ספר גבעולים מש"ה – אלעד | הר"ן 13',
+  'בית ספר גבעולים תקשורת – אלעד | יהודה הנשיא 53',
+  'תורה בנועם ישיבה טכנולוגית – אלעד | יהודה הנשיא 53',
+  'בריכה טיפולית – אלעד | הר"ן 13'
 ];
 
 const SHOMRON_TOWNS = ['אריאל', 'שערי תקווה', 'ברוכין', 'שבי שומרון', 'יקיר', 'לשם', 'קרני שומרון', 'ברקן'];
@@ -952,20 +967,51 @@ function makeId(prefix = 'id') {
 function inferRegionFromTown(town) {
   const t = String(town || '').trim();
   if (SHOMRON_TOWNS.includes(t)) return 'השומרון';
+  if (t === 'אלעד') return 'אלעד';
   return regionsList[0] || 'השומרון';
 }
 
-function extractTownFromGardenLabel(label) {
-  const s = String(label || '').trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const candidate = parts[parts.length - 1].trim();
-    if (candidate) return candidate;
+function extractTownFromAddress(address) {
+  const a = String(address || '').trim();
+  if (!a || a === 'בבנייה' || a.startsWith('http://') || a.startsWith('https://')) return '';
+  if (a.includes(',')) {
+    const parts = a.split(',').map(p => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      let cityCandidate = parts[parts.length - 1];
+      if ((cityCandidate === 'ישראל' || cityCandidate === 'Israel') && parts.length >= 3) {
+        cityCandidate = parts[parts.length - 2];
+      }
+      cityCandidate = cityCandidate.replace(/\d+/g, '').trim();
+      if (cityCandidate && cityCandidate !== 'בבנייה') return cityCandidate;
+    }
   }
-  if (s.includes('-')) {
-    const parts = s.split('-');
-    const candidate = parts[parts.length - 1].trim();
-    if (candidate) return candidate;
+  const knownTowns = [
+    ...SHOMRON_TOWNS,
+    'אלעד', 'ראש העין', 'תל אביב', 'בת ים', 'גבעתיים', 'גבעת שמואל', 'כפר האורנים',
+    'רעננה', 'יהוד', 'באר יעקב', 'נס ציונה', 'יבנה', 'חריש', 'טבריה',
+    'זכרון יעקב', 'פרדס חנה', 'נתניה', 'אלון שבות', 'ביתר עילית', 'גבעת זאב',
+    'אופקים', 'שדרות', 'חוף אשקלון', 'קצרין', 'ירושלים', 'פתח תקווה'
+  ];
+  for (const t of knownTowns) {
+    if (a.includes(t)) return t;
+  }
+  return '';
+}
+
+function extractTownFromGardenLabel(label, address = '') {
+  const s = String(label || '').trim();
+  // Support hyphen (-), en-dash (–), and em-dash (—) surrounded by spaces or standalone
+  const dashSplitters = [' – ', ' — ', ' - ', '–', '—', '-'];
+  for (const sep of dashSplitters) {
+    if (s.includes(sep)) {
+      const parts = s.split(sep);
+      const candidate = parts[parts.length - 1].trim();
+      if (candidate) return candidate;
+    }
+  }
+  if (address) {
+    const fromAddr = extractTownFromAddress(address);
+    if (fromAddr) return fromAddr;
   }
   for (const town of SHOMRON_TOWNS) {
     if (s.includes(town)) return town;
@@ -975,26 +1021,32 @@ function extractTownFromGardenLabel(label) {
 
 function normalizeGarden(item, idx = 0) {
   if (typeof item === 'string') {
-    const town = extractTownFromGardenLabel(item) || 'כללי';
+    const [leftPart, addrPart] = item.split('|').map(s => (s || '').trim());
+    const cleanLeft = leftPart || item.trim();
+    const cleanAddr = addrPart || '';
+    const town = extractTownFromGardenLabel(cleanLeft, cleanAddr) || 'כללי';
     return {
-      id: 'g-' + idx + '-' + encodeURIComponent(item).slice(0, 12),
-      name: item.trim(),
+      id: 'g-' + idx + '-' + encodeURIComponent(cleanLeft).slice(0, 12),
+      name: cleanLeft,
       town,
       region: inferRegionFromTown(town),
-      address: '',
+      address: cleanAddr,
       lat: null,
       lng: null
     };
   }
   const name = String(item.name || item.kindergarten || '').trim();
-  const town = String(item.town || extractTownFromGardenLabel(name) || 'כללי').trim();
+  const address = String(item.address || '').trim();
+  const rawTown = String(item.town || '').trim();
+  const detectedTown = extractTownFromGardenLabel(name, address);
+  const town = (rawTown && rawTown !== 'כללי') ? rawTown : (detectedTown || rawTown || 'כללי');
   const region = String(item.region || inferRegionFromTown(town)).trim();
   return {
     id: item.id || makeId('g'),
     name,
     town,
     region,
-    address: String(item.address || '').trim(),
+    address,
     lat: typeof item.lat === 'number' ? item.lat : null,
     lng: typeof item.lng === 'number' ? item.lng : null
   };
@@ -1023,10 +1075,13 @@ function stripTownSuffix(name, town) {
   let n = String(name || '').trim();
   const t = String(town || '').trim();
   if (t) {
-    const suffix1 = ' - ' + t;
-    const suffix2 = '-' + t;
-    if (n.endsWith(suffix1)) n = n.slice(0, -suffix1.length).trim();
-    else if (n.endsWith(suffix2)) n = n.slice(0, -suffix2.length).trim();
+    const suffixes = [' - ' + t, ' – ' + t, ' — ' + t, '-' + t, '–' + t, '—' + t];
+    for (const suf of suffixes) {
+      if (n.endsWith(suf)) {
+        n = n.slice(0, -suf.length).trim();
+        break;
+      }
+    }
   }
   return n;
 }
@@ -2296,7 +2351,7 @@ async function applyBulkGardens(replaceAll) {
 
   const parsedNew = lines.map((line, i) => {
     const [leftPart, addrPart] = line.split('|').map(s => (s || '').trim());
-    const town = extractTownFromGardenLabel(leftPart) || 'כללי';
+    const town = extractTownFromGardenLabel(leftPart, addrPart) || 'כללי';
     return {
       id: makeId('g' + i),
       name: leftPart,
@@ -2348,9 +2403,9 @@ async function addGardenItem() {
   await flushPreviousUndoIfPending();
   const snap = cloneStateSnapshot(`נוסף גן: ${rawName}`);
 
-  const town = townInp.value.trim() || extractTownFromGardenLabel(rawName) || 'כללי';
-  const region = regSel.value || inferRegionFromTown(town);
   const address = addrInp.value.trim();
+  const town = townInp.value.trim() || extractTownFromGardenLabel(rawName, address) || 'כללי';
+  const region = regSel.value || inferRegionFromTown(town);
 
   gardensList.unshift({
     id: makeId('g'),
