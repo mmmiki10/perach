@@ -468,7 +468,7 @@ function sendSecretaryPortalWhatsApp() {
   const url = `${getAppBaseUrl()}?new=1`;
   const msg = [
     `*מערכת קריאות תחזוקה ארצית • עמותת פרח* 🛠️`,
-    `קישור ישיר לפתיחת קריאות תחזוקה עבור כל הגנים והאזורים:`,
+    `קישור ישיר לפתיחת קריאות תחזוקה עבור כל המוסדות והאזורים:`,
     url
   ].join('\n');
   window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
@@ -1395,7 +1395,7 @@ function renderTeacherView() {
     container.innerHTML = `
       <div class="bg-white rounded-2xl p-6 text-center card-shadow border border-slate-200/80 space-y-3">
         <div class="text-3xl">🏫</div>
-        <div class="text-sm font-extrabold text-slate-800">לא נמצא גן תואם לחיפוש</div>
+        <div class="text-sm font-extrabold text-slate-800">לא נמצא מוסד תואם לחיפוש</div>
         <button type="button" onclick="openNewTicketModal()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm">
           + פתיחת קריאה והקלדת שם מוסד
         </button>
@@ -1766,7 +1766,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
               ${tNode.active >= 2 ? `
                 <div class="bg-amber-50 border border-amber-200/90 text-amber-950 text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5">
                   <span>⚡</span>
-                  <span>ריכוז בנסיעה אחת: <b>${tNode.active} קריאות פתוחות</b> ב-${gardensWithActive} גנים ביישוב ${escapeHtml(tNode.town)}</span>
+                  <span>ריכוז בנסיעה אחת: <b>${tNode.active} קריאות פתוחות</b> ב-${gardensWithActive} מוסדות ביישוב ${escapeHtml(tNode.town)}</span>
                 </div>
               ` : ''}
             </div>
@@ -1909,7 +1909,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
 
           if (quietGardens.length) {
             if (activeGardens.length) {
-              html += `<div class="text-[11px] font-extrabold text-slate-500 px-1 pt-1">✅ גנים ללא קריאות פתוחות ביישוב (${quietGardens.length}):</div>`;
+              html += `<div class="text-[11px] font-extrabold text-slate-500 px-1 pt-1">✅ מוסדות ללא קריאות פתוחות ביישוב (${quietGardens.length}):</div>`;
             }
 
             quietGardens.forEach(gNode => {

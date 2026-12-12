@@ -306,7 +306,7 @@
     <div class="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-sm">
       <div class="text-xs leading-relaxed">
         <strong class="block text-amber-900">⚠️ נדרשת הקמת טבלת סנכרון חד-פעמית ב-Supabase</strong>
-        <span id="cloudWarningMsg">כדי שכל הגנים, האזורים והקריאות יסתנכרנו אונליין בין כל המכשירים, הרץ את פקודת ה-SQL ב-Supabase.</span>
+        <span id="cloudWarningMsg">כדי שכל המוסדות, האזורים והקריאות יסתנכרנו אונליין בין כל המכשירים, הרץ את פקודת ה-SQL ב-Supabase.</span>
       </div>
       <button onclick="openSqlModal()" class="shrink-0 bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-sm">הצג SQL</button>
     </div>
@@ -385,7 +385,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
           <div id="techAllGardensToggle" class="hidden flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 text-xs font-bold">
-            <button onclick="setShowAllGardens(true)" id="sag-tech-all" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white transition">🏫 כל הגנים</button>
+            <button onclick="setShowAllGardens(true)" id="sag-tech-all" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white transition">🏫 כל המוסדות</button>
             <button onclick="setShowAllGardens(false)" id="sag-tech-open" class="px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition">🔥 רק עם קריאות</button>
           </div>
 
@@ -483,7 +483,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
           <div id="leadAllGardensToggle" class="hidden flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 text-xs font-bold">
-            <button onclick="setShowAllGardens(true)" id="sag-lead-all" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white transition">🏫 כל הגנים</button>
+            <button onclick="setShowAllGardens(true)" id="sag-lead-all" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white transition">🏫 כל המוסדות</button>
             <button onclick="setShowAllGardens(false)" id="sag-lead-open" class="px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition">🔥 רק עם קריאות</button>
           </div>
 
@@ -724,7 +724,7 @@
 
       <!-- Directory Sub-Tabs -->
       <div class="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl mt-3 text-xs font-extrabold">
-        <button type="button" onclick="switchDirTab('gardens')" id="dtab-gardens" class="py-2 rounded-lg bg-white text-teal-900 shadow-sm">🏫 גנים</button>
+        <button type="button" onclick="switchDirTab('gardens')" id="dtab-gardens" class="py-2 rounded-lg bg-white text-teal-900 shadow-sm">🏫 מוסדות</button>
         <button type="button" onclick="switchDirTab('regions')" id="dtab-regions" class="py-2 rounded-lg text-slate-600">🗺️ אזורים</button>
         <button type="button" onclick="switchDirTab('managers')" id="dtab-managers" class="py-2 rounded-lg text-slate-600">👔 מנהלי אזור</button>
         <button type="button" onclick="switchDirTab('staff')" id="dtab-staff" class="py-2 rounded-lg text-slate-600">👷 אנשי שטח</button>
@@ -763,16 +763,16 @@
             <select id="newGardenRegionSelect" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"></select>
             <input id="newGardenAddressInput" placeholder="כתובת מדויקת (רחוב ומספר)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
           </div>
-          <button type="button" onclick="addGardenItem()" class="w-full bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold py-2.5 rounded-xl">+ הוסף גן לרשימה</button>
+          <button type="button" onclick="addGardenItem()" class="w-full bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold py-2.5 rounded-xl">+ הוסף מוסד לרשימה</button>
         </div>
 
         <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold text-slate-700">רשימת גנים (<span id="gardensCountBadge">0</span>)</span>
-          <input id="dirGardenSearch" oninput="renderDirectoryLists()" placeholder="סנן גנים..." class="bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold w-40" />
+          <span class="text-xs font-extrabold text-slate-700">רשימת מוסדות (<span id="gardensCountBadge">0</span>)</span>
+          <input id="dirGardenSearch" oninput="renderDirectoryLists()" placeholder="סנן מוסדות..." class="bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold w-40" />
         </div>
         <div id="gardensManageList" class="space-y-2 max-h-64 overflow-y-auto pr-0.5"></div>
         <div class="pt-3 mt-2 border-t border-slate-200 flex items-center justify-between gap-2">
-          <span class="text-[11px] text-slate-500 font-semibold">איפוס מלא של רשימת הגנים (דורש אישור + 5 שניות חרטה)</span>
+          <span class="text-[11px] text-slate-500 font-semibold">איפוס מלא של רשימת המוסדות (דורש אישור + 5 שניות חרטה)</span>
           <button type="button" onclick="clearAllGardens()" class="shrink-0 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-extrabold px-3 py-1.5 rounded-lg">🗑️ נקה הכל</button>
         </div>
       </div>
@@ -851,7 +851,7 @@
 
         <!-- Live Auto-Merge Notice -->
         <div id="amMergeNotice" class="hidden bg-indigo-50 border border-indigo-300 text-indigo-950 rounded-xl p-2.5 text-xs leading-relaxed">
-          <strong class="block font-extrabold text-indigo-900">🔄 זוהה גן קיים בשם זהה — יבוצע איחוד אוטומטי!</strong>
+          <strong class="block font-extrabold text-indigo-900">🔄 זוהה מוסד קיים בשם וכתובת תואמים — יבוצע איחוד אוטומטי!</strong>
           <span id="amMergeDetails"></span>
         </div>
 
@@ -869,7 +869,7 @@
 
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">כתובת רחוב ומספר בית (לניווט ב-Waze):</label>
-          <input id="amAddressInput" placeholder="לדוגמה: דרך הציונות 14, אריאל" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900" />
+          <input id="amAddressInput" oninput="checkGardenMergePreview()" placeholder="לדוגמה: דרך הציונות 14, אריאל" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900" />
         </div>
 
         <div class="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-2">
@@ -905,7 +905,7 @@
 
       <div class="mt-4 space-y-3">
         <p class="text-xs text-slate-700 leading-relaxed">
-          האפליקציה מחוברת לפרויקט <b>perach-app</b> (`bupnqiwzqdceaizgcnjl`). אם הסנכרון מציג שגיאה או שהגנים והאזורים לא נשמרים בענן, העתק את הפקודה למטה, פתח ב-Supabase את <b>SQL Editor</b>, הדבק ולחץ <b>Run</b>:
+          האפליקציה מחוברת לפרויקט <b>perach-app</b> (`bupnqiwzqdceaizgcnjl`). אם הסנכרון מציג שגיאה או שהמוסדות והאזורים לא נשמרים בענן, העתק את הפקודה למטה, פתח ב-Supabase את <b>SQL Editor</b>, הדבק ולחץ <b>Run</b>:
         </p>
 
         <pre id="sqlSetupCode" dir="ltr" class="bg-slate-900 text-emerald-300 text-[11px] p-3 rounded-xl overflow-x-auto leading-relaxed select-all">CREATE TABLE IF NOT EXISTS public.tickets (
@@ -1489,8 +1489,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v7"></script>
-  <script src="app-features.js?v=perach-split-v7"></script>
+  <script src="app-core.js?v=perach-split-v8"></script>
+  <script src="app-features.js?v=perach-split-v8"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-4 left-4 right-4 z-[60] max-w-lg mx-auto">

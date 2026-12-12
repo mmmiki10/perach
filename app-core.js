@@ -1085,9 +1085,21 @@ function gardenDisplayTitle(g) {
   return stripTownSuffix(g.name, g.town) || g.name;
 }
 
-function findMatchingGardensForMerge(excludeId, candidateName, candidateTown) {
+function normalizeAddressForCompare(addr, town = '') {
+  let a = String(addr || '').trim().toLowerCase();
+  const t = String(town || '').trim().toLowerCase();
+  if (!a || a === 'בבנייה') return '';
+  if (t && t !== 'כללי') {
+    a = a.replace(new RegExp('[,\s\-–—]+' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'), '').trim();
+  }
+  a = a.replace(/\s+/g, ' ').replace(/["״׳']/g, '').trim();
+  return a;
+}
+
+function findMatchingGardensForMerge(excludeId, candidateName, candidateTown, candidateAddress = '') {
   const cleanName = String(candidateName || '').trim();
   const cleanTown = String(candidateTown || '').trim();
+  const candAddrNorm = normalizeAddressForCompare(candidateAddress, cleanTown);
   if (!cleanName) return [];
 
   const candidateBase = stripTownSuffix(cleanName, cleanTown);
@@ -1099,10 +1111,19 @@ function findMatchingGardensForMerge(excludeId, candidateName, candidateTown) {
     const gDisplay = gardenDisplayTitle(g);
     const gTown = (g.town || '').trim();
 
-    if (gDisplay === candidateDisplay) return true;
-    if (g.name.trim() === cleanName && gTown === cleanTown) return true;
-    if (gBase && candidateBase && gBase === candidateBase && gTown === cleanTown) return true;
-    return false;
+    const nameMatches = (gDisplay === candidateDisplay) ||
+      (g.name.trim() === cleanName && gTown === cleanTown) ||
+      (Boolean(gBase && candidateBase && gBase === candidateBase && gTown === cleanTown));
+
+    if (!nameMatches) return false;
+
+    const gAddrNorm = normalizeAddressForCompare(g.address, gTown);
+    // If both institutions have explicit addresses and they differ -> NOT the same institution
+    if (candAddrNorm && gAddrNorm && candAddrNorm !== gAddrNorm) {
+      return false;
+    }
+
+    return true;
   });
 }
 
@@ -2484,11 +2505,12 @@ function openAddressModal(gardenId, fallbackKindergarten = '', fallbackTown = ''
 function checkGardenMergePreview() {
   const nameVal = document.getElementById('amNameInput').value.trim();
   const townVal = document.getElementById('amTownInput').value.trim();
+  const addrVal = document.getElementById('amAddressInput') ? document.getElementById('amAddressInput').value.trim() : '';
   const noticeBox = document.getElementById('amMergeNotice');
   const detailsEl = document.getElementById('amMergeDetails');
   const saveBtn = document.getElementById('amSaveBtn');
 
-  const matches = findMatchingGardensForMerge(activeAddressGardenId, nameVal, townVal);
+  const matches = findMatchingGardensForMerge(activeAddressGardenId, nameVal, townVal, addrVal);
   if (matches.length > 0) {
     const target = matches[0];
     const targetAddr = target.address
@@ -2496,7 +2518,7 @@ function checkGardenMergePreview() {
       : (typeof target.lat === 'number' ? ' (כולל מיקום ה-GPS השמור)' : '');
     detailsEl.textContent = `בשמירה, הגן הנוכחי יאוחד לתוך "${gardenDisplayTitle(target)}"${targetAddr} וכל הקריאות של שניהם יסונכרנו יחד.`;
     noticeBox.classList.remove('hidden');
-    saveBtn.textContent = '🔄 שמור ואחד גנים';
+    saveBtn.textContent = '🔄 שמור ואחד מוסדות';
     saveBtn.className = 'flex-1 bg-indigo-700 hover:bg-indigo-800 text-white font-bold py-3 rounded-xl shadow transition';
   } else {
     noticeBox.classList.add('hidden');
@@ -2565,7 +2587,7 @@ async function saveAddressModal() {
   const newRegion = document.getElementById('amRegionSelect').value;
   const newAddress = document.getElementById('amAddressInput').value.trim();
 
-  const duplicates = findMatchingGardensForMerge(oldGarden.id, rawNewName, newTown);
+  const duplicates = findMatchingGardensForMerge(oldGarden.id, rawNewName, newTown, newAddress);
   const affectedGardenIds = new Set([oldGarden.id, ...duplicates.map(d => d.id)]);
   const affectedLabels = new Set([
     oldGarden.name,
