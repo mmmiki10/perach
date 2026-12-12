@@ -1397,7 +1397,7 @@ function renderTeacherView() {
         <div class="text-3xl">🏫</div>
         <div class="text-sm font-extrabold text-slate-800">לא נמצא גן תואם לחיפוש</div>
         <button type="button" onclick="openNewTicketModal()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm">
-          + פתיחת קריאה והקלדת שם גן
+          + פתיחת קריאה והקלדת שם מוסד
         </button>
       </div>
     `;
@@ -1938,7 +1938,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                           📜 ${lastMaint.closedTickets.length}
                         </button>
                       ` : ''}
-                      <button type="button" onclick="openAddressModal('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}')" title="ערוך שם גן וכתובת" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-2 py-1.5 rounded-lg transition">${isManagerMode() ? '✏️' : '🔒'}</button>
+                      <button type="button" onclick="openAddressModal('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}')" title="ערוך שם מוסד וכתובת" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-2 py-1.5 rounded-lg transition">${isManagerMode() ? '✏️' : '🔒'}</button>
                       <a href="${nav.wazeUrl}" target="_blank" title="נווט ב-Waze" class="bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-bold px-2 py-1.5 rounded-lg transition">🧭</a>
                       <button type="button" onclick="openNewTicketForGarden('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}', '${escapeAttr(gNode.region)}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-2.5 py-1.5 rounded-lg shadow-sm transition">
                         + קריאה
@@ -2012,7 +2012,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
               <span class="text-xs font-bold text-slate-500">${escapeHtml(ctx.region)} • ${escapeHtml(ctx.town)} • ${escapeHtml(t.category || 'כללי')}</span>
               ${priorityBadge(t.priority)}
             </div>
-            <h3 class="text-base font-extrabold text-slate-900 mt-1">${escapeHtml(t.kindergarten)}</h3>
+            <h3 class="text-base font-extrabold text-slate-900 mt-1">${escapeHtml(stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten)}</h3>
             <div class="text-[11px] mt-0.5 ${nav.hasExact ? 'text-sky-800 font-semibold' : 'text-amber-700 font-bold'}">${escapeHtml(nav.label)}</div>
           </div>
           ${statusBadge(t.status)}

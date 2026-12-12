@@ -1019,15 +1019,31 @@ function extractTownFromGardenLabel(label, address = '') {
   return '';
 }
 
+function stripTownSuffix(name, town) {
+  let n = String(name || '').trim();
+  const t = String(town || '').trim();
+  if (t && t !== 'כללי') {
+    const suffixes = [' - ' + t, ' – ' + t, ' — ' + t, '-' + t, '–' + t, '—' + t, ', ' + t, ',' + t, ' (' + t + ')', ' ' + t];
+    for (const suf of suffixes) {
+      if (n.endsWith(suf) && n.length > suf.length + 1) {
+        n = n.slice(0, -suf.length).trim();
+        break;
+      }
+    }
+  }
+  return n;
+}
+
 function normalizeGarden(item, idx = 0) {
   if (typeof item === 'string') {
     const [leftPart, addrPart] = item.split('|').map(s => (s || '').trim());
     const cleanLeft = leftPart || item.trim();
     const cleanAddr = addrPart || '';
     const town = extractTownFromGardenLabel(cleanLeft, cleanAddr) || 'כללי';
+    const cleanName = stripTownSuffix(cleanLeft, town) || cleanLeft;
     return {
       id: 'g-' + idx + '-' + encodeURIComponent(cleanLeft).slice(0, 12),
-      name: cleanLeft,
+      name: cleanName,
       town,
       region: inferRegionFromTown(town),
       address: cleanAddr,
@@ -1035,11 +1051,12 @@ function normalizeGarden(item, idx = 0) {
       lng: null
     };
   }
-  const name = String(item.name || item.kindergarten || '').trim();
+  const rawName = String(item.name || item.kindergarten || '').trim();
   const address = String(item.address || '').trim();
   const rawTown = String(item.town || '').trim();
-  const detectedTown = extractTownFromGardenLabel(name, address);
+  const detectedTown = extractTownFromGardenLabel(rawName, address);
   const town = (rawTown && rawTown !== 'כללי') ? rawTown : (detectedTown || rawTown || 'כללי');
+  const name = stripTownSuffix(rawName, town) || rawName;
   const region = String(item.region || inferRegionFromTown(town)).trim();
   return {
     id: item.id || makeId('g'),
@@ -1065,25 +1082,7 @@ function normalizeManager(item, idx = 0) {
 
 function gardenDisplayTitle(g) {
   if (!g) return '';
-  if (g.town && !g.name.includes(g.town)) {
-    return `${g.name} - ${g.town}`;
-  }
-  return g.name;
-}
-
-function stripTownSuffix(name, town) {
-  let n = String(name || '').trim();
-  const t = String(town || '').trim();
-  if (t) {
-    const suffixes = [' - ' + t, ' – ' + t, ' — ' + t, '-' + t, '–' + t, '—' + t];
-    for (const suf of suffixes) {
-      if (n.endsWith(suf)) {
-        n = n.slice(0, -suf.length).trim();
-        break;
-      }
-    }
-  }
-  return n;
+  return stripTownSuffix(g.name, g.town) || g.name;
 }
 
 function findMatchingGardensForMerge(excludeId, candidateName, candidateTown) {
@@ -2352,9 +2351,10 @@ async function applyBulkGardens(replaceAll) {
   const parsedNew = lines.map((line, i) => {
     const [leftPart, addrPart] = line.split('|').map(s => (s || '').trim());
     const town = extractTownFromGardenLabel(leftPart, addrPart) || 'כללי';
+    const cleanName = stripTownSuffix(leftPart, town) || leftPart;
     return {
       id: makeId('g' + i),
-      name: leftPart,
+      name: cleanName,
       town,
       region: selectedRegion,
       address: addrPart || '',
@@ -2405,11 +2405,12 @@ async function addGardenItem() {
 
   const address = addrInp.value.trim();
   const town = townInp.value.trim() || extractTownFromGardenLabel(rawName, address) || 'כללי';
+  const cleanName = stripTownSuffix(rawName, town) || rawName;
   const region = regSel.value || inferRegionFromTown(town);
 
   gardensList.unshift({
     id: makeId('g'),
-    name: rawName,
+    name: cleanName,
     town,
     region,
     address,
@@ -2472,7 +2473,7 @@ function openAddressModal(gardenId, fallbackKindergarten = '', fallbackTown = ''
   regSel.value = g.region || regions[0];
 
   document.getElementById('amGardenName').textContent = gardenDisplayTitle(g);
-  document.getElementById('amNameInput').value = g.name || '';
+  document.getElementById('amNameInput').value = stripTownSuffix(g.name, g.town) || g.name || '';
   document.getElementById('amTownInput').value = g.town || '';
   document.getElementById('amAddressInput').value = g.address || '';
   updateAddressGpsUi();
@@ -2558,8 +2559,9 @@ async function saveAddressModal() {
   const addrUndoSnap = cloneStateSnapshot('עודכנו פרטי גן');
 
   const oldGarden = { ...gardensList[idx] };
-  const rawNewName = document.getElementById('amNameInput').value.trim() || oldGarden.name;
   const newTown = document.getElementById('amTownInput').value.trim() || oldGarden.town;
+  const rawNewNameInput = document.getElementById('amNameInput').value.trim() || oldGarden.name;
+  const rawNewName = stripTownSuffix(rawNewNameInput, newTown) || rawNewNameInput;
   const newRegion = document.getElementById('amRegionSelect').value;
   const newAddress = document.getElementById('amAddressInput').value.trim();
 

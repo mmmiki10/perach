@@ -321,7 +321,7 @@
         <div class="flex items-start justify-between gap-3">
           <div>
             <h2 class="text-base sm:text-lg font-extrabold leading-tight">🏫 פתיחת קריאת תחזוקה חדשה</h2>
-            <p class="text-xs text-sky-100 mt-1 leading-relaxed">בחר גן מהרשימה למטה או לחץ לפתיחת קריאה חדשה — הקריאה תועבר אוטומטית למנהל האזור</p>
+            <p class="text-xs text-sky-100 mt-1 leading-relaxed">בחר מוסד מהרשימה למטה או לחץ לפתיחת קריאה חדשה — הקריאה תועבר אוטומטית למנהל האזור</p>
           </div>
         </div>
         <button type="button" onclick="openNewTicketModal()" class="w-full bg-white hover:bg-sky-50 active:scale-[0.99] text-teal-950 font-extrabold text-sm py-3 px-4 rounded-xl shadow-sm flex items-center justify-center gap-2 transition">
@@ -341,7 +341,7 @@
             <select id="teacherTownFilter" onchange="renderTeacherView()" class="w-full bg-slate-100 border border-slate-300 text-slate-900 text-xs font-bold rounded-xl px-2.5 py-2 outline-none"></select>
           </div>
         </div>
-        <input id="teacherSearchInput" oninput="renderTeacherView()" placeholder="🔍 חיפוש מהיר לפי שם גן או יישוב..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-600" />
+        <input id="teacherSearchInput" oninput="renderTeacherView()" placeholder="🔍 חיפוש מהיר לפי שם מוסד או יישוב..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-600" />
       </div>
 
       <div id="teacherGardensList" class="space-y-3"></div>
@@ -407,7 +407,7 @@
 
       <!-- Search Bar -->
       <div class="relative">
-        <input id="techSearchInput" oninput="renderTechView()" placeholder="🔍 חיפוש מהיר לפי שם גן, יישוב, אזור או תקלה..." class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 card-shadow outline-none focus:border-teal-500" />
+        <input id="techSearchInput" oninput="renderTechView()" placeholder="🔍 חיפוש מהיר לפי שם מוסד, יישוב, אזור או תקלה..." class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 card-shadow outline-none focus:border-teal-500" />
       </div>
 
       <div id="techTicketsList" class="space-y-3"></div>
@@ -734,7 +734,7 @@
       <div id="dpanel-gardens" class="mt-4 space-y-3">
         <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 space-y-2.5">
           <div class="flex items-center justify-between">
-            <h4 class="text-sm font-extrabold text-slate-900">הוספת גן חדש עם כתובת מדויקת</h4>
+            <h4 class="text-sm font-extrabold text-slate-900">הוספת מוסד חדש עם כתובת מדויקת</h4>
             <div class="flex flex-wrap gap-1.5 justify-end">
               <button type="button" onclick="toggleBulkPaste()" class="bg-sky-100 hover:bg-sky-200 text-sky-900 text-[11px] font-bold px-2.5 py-1 rounded-lg">📋 הדבקת רשימה</button>
               <button type="button" id="restoreLastBackupBtn" onclick="restoreLastSavedBackup()" class="hidden bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-extrabold px-2.5 py-1 rounded-lg">♻️ שחזר גיבוי</button>
@@ -743,7 +743,7 @@
 
           <!-- Bulk Paste Box -->
           <div id="bulkPasteBox" class="hidden bg-white p-2.5 rounded-xl border border-sky-200 space-y-2">
-            <p class="text-[11px] text-slate-600 font-medium">הדבק שורה לכל גן בפורמט: <b>שם הגן - יישוב | כתובת רחוב (אופציונלי)</b></p>
+            <p class="text-[11px] text-slate-600 font-medium">הדבק שורה לכל גן בפורמט: <b>שם המוסד - יישוב | כתובת רחוב (אופציונלי)</b></p>
             <select id="bulkRegionSelect" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold"></select>
             <textarea id="bulkGardensTextarea" rows="4" placeholder="גן שקד - אריאל | דרך הציונות 12&#10;גן רימון - שערי תקווה | רחוב הזית 4" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-semibold"></textarea>
             <div class="space-y-2 pt-1">
@@ -756,7 +756,7 @@
           </div>
 
           <div class="grid grid-cols-2 gap-2">
-            <input id="newGardenNameInput" placeholder="שם הגן (למשל: גן שקד)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
+            <input id="newGardenNameInput" placeholder="שם המוסד (למשל: גן שקד / מעון יום שיקומי)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
             <input id="newGardenTownInput" placeholder="יישוב / עיר (למשל: אריאל)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
           </div>
           <div class="grid grid-cols-2 gap-2">
@@ -837,15 +837,15 @@
     <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100">
         <div>
-          <span class="text-[11px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">עריכת גן וניווט</span>
-          <h3 id="amGardenName" class="text-base font-extrabold text-slate-900 mt-1">עריכת פרטי גן</h3>
+          <span class="text-[11px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">עריכת מוסד וניווט</span>
+          <h3 id="amGardenName" class="text-base font-extrabold text-slate-900 mt-1">עריכת פרטי מוסד</h3>
         </div>
         <button onclick="closeAddressModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
       </div>
 
       <div class="mt-3.5 space-y-3">
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">שם הגן:</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1">שם המוסד:</label>
           <input id="amNameInput" oninput="checkGardenMergePreview()" placeholder="לדוגמה: אגס" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-extrabold text-slate-900 focus:border-teal-600 outline-none" />
         </div>
 
@@ -885,7 +885,7 @@
         </div>
 
         <div class="flex gap-2 pt-1">
-          <button type="button" id="amSaveBtn" onclick="saveAddressModal()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-bold py-3 rounded-xl shadow transition">שמור פרטי גן</button>
+          <button type="button" id="amSaveBtn" onclick="saveAddressModal()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-bold py-3 rounded-xl shadow transition">שמור פרטי מוסד</button>
           <button type="button" onclick="closeAddressModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold">ביטול</button>
         </div>
       </div>
@@ -979,9 +979,9 @@ NOTIFY pgrst, 'reload schema';</pre>
         </div>
 
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">בחר גן *</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1">בחר מוסד *</label>
           <select id="ntGardenSelect" onchange="onGardenSelectChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900"></select>
-          <input id="ntCustomGarden" placeholder="הקלד שם גן חדש..." class="hidden mt-2 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold" />
+          <input id="ntCustomGarden" placeholder="הקלד שם מוסד חדש..." class="hidden mt-2 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold" />
         </div>
 
         <div id="ntAddressWrapper">
@@ -1489,8 +1489,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v6"></script>
-  <script src="app-features.js?v=perach-split-v6"></script>
+  <script src="app-core.js?v=perach-split-v7"></script>
+  <script src="app-features.js?v=perach-split-v7"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-4 left-4 right-4 z-[60] max-w-lg mx-auto">
