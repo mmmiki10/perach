@@ -1,0 +1,2282 @@
+const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const STORAGE_KEY_TICKETS = 'perach_shomron_tickets_v4';
+const STORAGE_KEY_STAFF = 'perach_shomron_staff_v4';
+const STORAGE_KEY_GARDENS = 'perach_shomron_gardens_v4';
+const STORAGE_KEY_REGIONS = 'perach_shomron_regions_v4';
+const STORAGE_KEY_MANAGERS = 'perach_shomron_managers_v4';
+const STORAGE_KEY_OUTBOX = 'perach_shomron_outbox_v4';
+
+const STORAGE_KEY_MANAGER_PIN = 'perach_shomron_manager_pin_v5';
+const STORAGE_KEY_TEACHER_PIN = 'perach_shomron_teacher_pin_v5';
+const SESSION_EDIT_MODE_KEY = 'perach_shomron_edit_mode_v5';
+
+const DEFAULT_MANAGER_PIN = '1234';
+const DEFAULT_TEACHER_PIN = '1234';
+
+let currentManagerPin = DEFAULT_MANAGER_PIN;
+let currentTeacherPin = DEFAULT_TEACHER_PIN;
+// 'view' | 'teacher' | 'manager'
+let editMode = 'view';
+let selectedUnlockTarget = 'manager';
+let unlockTargetLocked = false;
+let pendingEditAction = null;
+let changePinTarget = 'teacher';
+
+const DEFAULT_REGIONS = ['השומרון', 'מרכז', 'שרון', 'ירושלים והסביבה', 'צפון', 'דרום'];
+const DEFAULT_MANAGERS = [
+  { id: 'am-1', name: 'מיכאל', region: 'השומרון' }
+];
+const DEFAULT_STAFF = ['מיכאל', 'מני'];
+
+const DEFAULT_GARDEN_STRINGS = [
+  'גן שקד - אריאל',
+  'גן אלון - אריאל',
+  'גן תאנה - אריאל',
+  'גן רימון - שערי תקווה',
+  'גן אורן - שערי תקווה',
+  'גן הדס - שערי תקווה',
+  'גן ניצנים - ברוכין',
+  'גן אילן - ברוכין',
+  'גן שדה - ברוכין',
+  'גן תמר - שבי שומרון',
+  'גן חצב - שבי שומרון',
+  'גן דקל - יקיר',
+  'גן כרם - יקיר',
+  'גן גפן - לשם',
+  'גן נוף - לשם',
+  'גן זית - קרני שומרון',
+  'גן ברוש - קרני שומרון',
+  'גן עומר - קרני שומרון',
+  'גן ארז - ברקן',
+  'גן רותם - ברקן',
+  'גן נרקיס - אריאל',
+  'גן סיגלית - שערי תקווה',
+  'גן יסמין - ברוכין',
+  'גן לבנה - יקיר',
+  'גן צבר - שבי שומרון'
+];
+
+const SHOMRON_TOWNS = ['אריאל', 'שערי תקווה', 'ברוכין', 'שבי שומרון', 'יקיר', 'לשם', 'קרני שומרון', 'ברקן'];
+
+let tickets = [];
+let regionsList = [...DEFAULT_REGIONS];
+let areaManagersList = [...DEFAULT_MANAGERS];
+let staffList = [...DEFAULT_STAFF];
+let gardensList = [];
+let offlineOutbox = [];
+
+let selectedTechView = 'ALL';
+let selectedManagerView = 'ALL';
+let currentRole = 'tech';
+let techFilter = 'active';
+let showAllGardens = true;
+let techViewMode = 'grouped';
+let leadViewMode = 'grouped';
+let techSortMode = 'priority_desc';
+let leadSortMode = 'priority_desc';
+
+let collapsedRegions = {};
+let collapsedTowns = {};
+let expandedClosedGardens = {};
+
+let activeWorkTicketId = null;
+let workDraftStatus = 'בטיפול';
+let workDraftPriority = 'רגילה';
+let workDraftMaterials = [];
+let workDraftBefore = '';
+let workDraftAfter = '';
+let newTicketPhotoBefore = '';
+
+let activeAddressGardenId = null;
+let draftGardenLat = null;
+let draftGardenLng = null;
+
+let isSyncingNow = false;
+let pendingBackgroundSync = false;
+
+const PRESET_MATERIALS = [
+  'ברז ניל', 'סיפון', 'מנגנון הדחה', 'צילינדר ומפתח',
+  'שקע/מפסק', 'גוף תאורה לד', 'פילטר מזגן', 'סיקה / סילר',
+  'ציר לשער', 'בורג ג׳מבו', 'צינור שרשורי', 'ברז כדורי',
+  'לוח גבס', 'פרופיל פלדה', 'אריח אקוסטי'
+];
+
+
+// ==================== 5-SECOND UNDO & DELAYED CLOUD SYNC ENGINE ====================
+const STORAGE_KEY_LAST_BACKUP = 'perach_shomron_last_backup_v5';
+let undoSnapshot = null;
+let undoTimerInterval = null;
+let undoCommitTimeout = null;
+let undoDeadlineMs = 0;
+const UNDO_WINDOW_MS = 5000;
+
+function cloneStateSnapshot(label) {
+  return {
+    label: label || 'בוצע שינוי',
+    timestamp: new Date().toISOString(),
+    tickets: JSON.parse(JSON.stringify(tickets)),
+    regionsList: JSON.parse(JSON.stringify(regionsList)),
+    areaManagersList: JSON.parse(JSON.stringify(areaManagersList)),
+    staffList: JSON.parse(JSON.stringify(staffList)),
+    gardensList: JSON.parse(JSON.stringify(gardensList)),
+    offlineOutbox: JSON.parse(JSON.stringify(offlineOutbox))
+  };
+}
+
+function savePersistentBackup(snapshot) {
+  try {
+    localStorage.setItem(STORAGE_KEY_LAST_BACKUP, JSON.stringify(snapshot));
+  } catch (e) {}
+  updateRestoreBackupButtonUi();
+}
+
+function updateRestoreBackupButtonUi() {
+  const btn = document.getElementById('restoreLastBackupBtn');
+  if (!btn) return;
+  let hasBackup = false;
+  try {
+    hasBackup = Boolean(localStorage.getItem(STORAGE_KEY_LAST_BACKUP));
+  } catch (e) {}
+  btn.classList.toggle('hidden', !hasBackup);
+}
+
+function clearUndoTimers() {
+  if (undoTimerInterval) {
+    clearInterval(undoTimerInterval);
+    undoTimerInterval = null;
+  }
+  if (undoCommitTimeout) {
+    clearTimeout(undoCommitTimeout);
+    undoCommitTimeout = null;
+  }
+}
+
+function hideUndoToast() {
+  clearUndoTimers();
+  const bar = document.getElementById('undoToastBar');
+  if (bar) bar.classList.add('hidden');
+}
+
+// If a previous undo window was still ticking when a new action starts, flush the previous outbox first
+async function flushPreviousUndoIfPending() {
+  if (undoCommitTimeout) {
+    clearUndoTimers();
+    const bar = document.getElementById('undoToastBar');
+    if (bar) bar.classList.add('hidden');
+    undoSnapshot = null;
+    await commitOutboxNow();
+  }
+}
+
+async function commitOutboxNow() {
+  if (!offlineOutbox.length) return;
+  setSyncState('syncing');
+  const ok = await flushOfflineOutbox();
+  if (ok) {
+    setSyncState('online');
+  } else {
+    setSyncState('offline', 'שמור במכשיר — יסתנכרן כשתחזור הקליטה');
+  }
+}
+
+function startUndoWindow(snapshot, actionLabel) {
+  clearUndoTimers();
+  undoSnapshot = snapshot;
+  savePersistentBackup(snapshot);
+
+  const bar = document.getElementById('undoToastBar');
+  const lbl = document.getElementById('undoToastLabel');
+  const numEl = document.getElementById('undoCountdownNum');
+  const btnSecEl = document.getElementById('undoBtnSec');
+  const progBar = document.getElementById('undoProgressBar');
+
+  if (lbl) lbl.textContent = actionLabel || 'בוצע שינוי';
+  if (numEl) numEl.textContent = '5';
+  if (btnSecEl) btnSecEl.textContent = '5';
+  if (progBar) progBar.style.width = '100%';
+  if (bar) bar.classList.remove('hidden');
+
+  // Show pending status in sync badge while waiting 5 seconds before cloud push
+  const dot = document.getElementById('syncDot');
+  const txt = document.getElementById('syncText');
+  if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-300 animate-pulse';
+  if (txt) txt.textContent = 'ממתין 5 שנ׳...';
+
+  undoDeadlineMs = Date.now() + UNDO_WINDOW_MS;
+
+  undoTimerInterval = setInterval(() => {
+    const remainingMs = Math.max(0, undoDeadlineMs - Date.now());
+    const secLeft = Math.max(1, Math.ceil(remainingMs / 1000));
+    const pct = (remainingMs / UNDO_WINDOW_MS) * 100;
+    if (numEl) numEl.textContent = String(secLeft);
+    if (btnSecEl) btnSecEl.textContent = String(secLeft);
+    if (progBar) progBar.style.width = pct.toFixed(1) + '%';
+    if (remainingMs <= 0) {
+      clearInterval(undoTimerInterval);
+      undoTimerInterval = null;
+    }
+  }, 100);
+
+  undoCommitTimeout = setTimeout(async () => {
+    clearUndoTimers();
+    if (bar) bar.classList.add('hidden');
+    undoSnapshot = null;
+    await commitOutboxNow();
+  }, UNDO_WINDOW_MS);
+}
+
+async function triggerUndoAction() {
+  if (!undoSnapshot) return;
+  const snap = undoSnapshot;
+  undoSnapshot = null;
+  hideUndoToast();
+
+  tickets = snap.tickets;
+  regionsList = snap.regionsList;
+  areaManagersList = snap.areaManagersList;
+  staffList = snap.staffList;
+  gardensList = snap.gardensList;
+  offlineOutbox = snap.offlineOutbox;
+
+  saveLocalCache();
+  updateOfflineQueueBanner();
+  syncDirectoryControls();
+  renderAll();
+
+  const dirModal = document.getElementById('directoryModal');
+  if (dirModal && !dirModal.classList.contains('hidden')) {
+    renderDirectoryLists();
+  }
+
+  if (offlineOutbox.length > 0) {
+    await commitOutboxNow();
+  } else {
+    setSyncState('online');
+  }
+}
+
+async function restoreLastSavedBackup() {
+  if (!isManagerMode()) return;
+  let raw = null;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY_LAST_BACKUP);
+  } catch (e) {}
+  if (!raw) {
+    alert('לא נמצא גיבוי קודם בזיכרון המכשיר.');
+    return;
+  }
+  let snap = null;
+  try {
+    snap = JSON.parse(raw);
+  } catch (e) {
+    alert('קובץ הגיבוי המקומי פגום.');
+    return;
+  }
+  const gCount = Array.isArray(snap.gardensList) ? snap.gardensList.length : 0;
+  const tCount = Array.isArray(snap.tickets) ? snap.tickets.length : 0;
+  if (!confirm(`לשחזר את הגיבוי האחרון שנשמר במכשיר?\n(${gCount} גנים ו-${tCount} קריאות)`)) {
+    return;
+  }
+
+  await flushPreviousUndoIfPending();
+  const beforeRestoreSnap = cloneStateSnapshot('לפני שחזור גיבוי');
+
+  tickets = Array.isArray(snap.tickets) ? snap.tickets : tickets;
+  regionsList = Array.isArray(snap.regionsList) ? snap.regionsList : regionsList;
+  areaManagersList = Array.isArray(snap.areaManagersList) ? snap.areaManagersList : areaManagersList;
+  staffList = Array.isArray(snap.staffList) ? snap.staffList : staffList;
+  gardensList = Array.isArray(snap.gardensList) ? snap.gardensList : gardensList;
+
+  const nowIso = new Date().toISOString();
+  const payload = [
+    { key: 'regions', value: regionsList, updated_at: nowIso },
+    { key: 'area_managers', value: areaManagersList, updated_at: nowIso },
+    { key: 'gardens', value: gardensList, updated_at: nowIso },
+    { key: 'staff', value: staffList, updated_at: nowIso }
+  ];
+  enqueueOfflineOp({ type: 'upsert_directory', key: 'directory_bundle', payload });
+  saveLocalCache();
+  syncDirectoryControls();
+  renderDirectoryLists();
+  renderAll();
+  startUndoWindow(beforeRestoreSnap, `שוחזרו ${gCount} גנים מהגיבוי`);
+}
+
+// ==================== 2-MODE EDIT & PIN SECURITY ====================
+function isManagerMode() {
+  return editMode === 'manager';
+}
+
+function canOpenTickets() {
+  return editMode === 'manager' || editMode === 'teacher';
+}
+
+function initEditModeState() {
+  try {
+    const savedMgrPin = localStorage.getItem(STORAGE_KEY_MANAGER_PIN);
+    if (savedMgrPin && String(savedMgrPin).trim().length >= 4) {
+      currentManagerPin = String(savedMgrPin).trim();
+    }
+    const savedTchPin = localStorage.getItem(STORAGE_KEY_TEACHER_PIN);
+    if (savedTchPin && String(savedTchPin).trim().length >= 4) {
+      currentTeacherPin = String(savedTchPin).trim();
+    }
+    const savedMode = sessionStorage.getItem(SESSION_EDIT_MODE_KEY);
+    if (savedMode === 'manager' || savedMode === 'teacher') {
+      editMode = savedMode;
+    } else {
+      editMode = 'view';
+    }
+  } catch (e) {}
+  updateEditModeUi();
+}
+
+function handleSyncBadgeClick() {
+  if (isManagerMode()) {
+    openSqlModal();
+  } else {
+    manualRefresh();
+  }
+}
+
+function updateEditModeUi() {
+  const btn = document.getElementById('editModeHeaderBtn');
+  const icon = document.getElementById('editModeHeaderIcon');
+  const label = document.getElementById('editModeHeaderLabel');
+  const activeBanner = document.getElementById('editModeActiveBanner');
+  const bannerCard = document.getElementById('editModeBannerCard');
+  const bannerIcon = document.getElementById('editModeBannerIcon');
+  const bannerText = document.getElementById('editModeBannerText');
+  const elevateBtn = document.getElementById('bannerElevateManagerBtn');
+  const changePinBtn = document.getElementById('bannerChangePinBtn');
+  const lockBtn = document.getElementById('bannerLockBtn');
+
+  const shoppingBtn = document.getElementById('headerShoppingBtn');
+  const syncBadge = document.getElementById('syncBadge');
+  const mainNav = document.getElementById('mainRoleNav');
+  const tabAdmin = document.getElementById('tab-admin');
+  const tabTechLabel = document.getElementById('tabTechLabel');
+  const tabLeadLabel = document.getElementById('tabLeadLabel');
+
+  const teacherView = document.getElementById('view-teacher');
+  const techView = document.getElementById('view-tech');
+  const leadView = document.getElementById('view-lead');
+  const adminView = document.getElementById('view-admin');
+  const cloudBanner = document.getElementById('cloudWarningBanner');
+
+  if (!btn || !icon || !label || !activeBanner) return;
+
+  if (editMode === 'manager') {
+    btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-200 text-xs font-extrabold active:scale-95 transition shadow-sm';
+    icon.textContent = '🔓';
+    label.textContent = 'מנהל אזור';
+    activeBanner.classList.remove('hidden');
+    bannerCard.className = 'bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
+    bannerIcon.textContent = '🔓';
+    bannerText.textContent = 'מצב עריכה למנהלי אזור פעיל — גישה מלאה לכל האפליקציה';
+    elevateBtn.classList.add('hidden');
+    changePinBtn.classList.remove('hidden');
+    if (lockBtn) lockBtn.textContent = '🔒 נעל עריכה';
+
+    if (shoppingBtn) shoppingBtn.classList.remove('hidden');
+    if (syncBadge) syncBadge.classList.remove('hidden');
+    if (mainNav) {
+      mainNav.classList.remove('hidden');
+      mainNav.classList.remove('grid-cols-2');
+      mainNav.classList.add('grid-cols-3');
+    }
+    if (tabAdmin) tabAdmin.classList.remove('hidden');
+    if (tabTechLabel) tabTechLabel.textContent = 'איש שטח';
+    if (tabLeadLabel) tabLeadLabel.textContent = 'מנהל אזור';
+    if (teacherView) teacherView.classList.add('hidden');
+
+    // Show Manager-only controls inside views
+    document.getElementById('techProgressStats')?.classList.remove('hidden');
+    document.getElementById('techProgressBarWrap')?.classList.remove('hidden');
+    document.getElementById('tf-done')?.classList.remove('hidden');
+    document.getElementById('tf-all')?.classList.remove('hidden');
+    document.getElementById('techAllGardensToggle')?.classList.remove('hidden');
+
+    document.getElementById('leadManagerTopRow')?.classList.remove('hidden');
+    const leadGrid = document.getElementById('leadCountersGrid');
+    if (leadGrid) leadGrid.className = 'grid grid-cols-2 sm:grid-cols-4 gap-2.5';
+    document.getElementById('leadDoneCounterCard')?.classList.remove('hidden');
+    document.getElementById('leadAllGardensToggle')?.classList.remove('hidden');
+
+    const leadStSel = document.getElementById('leadStatusFilter');
+    if (leadStSel) {
+      const allOpt = leadStSel.querySelector('option[value="ALL"]');
+      if (allOpt) allOpt.textContent = 'הכל';
+      const doneOpt = leadStSel.querySelector('option[value="טופלה"]');
+      if (doneOpt) doneOpt.classList.remove('hidden');
+    }
+
+    switchRole(currentRole || 'tech');
+  } else if (editMode === 'teacher') {
+    btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-300 hover:bg-sky-200 text-slate-950 border border-sky-100 text-xs font-extrabold active:scale-95 transition shadow-sm';
+    icon.textContent = '🏫';
+    label.textContent = 'גננת/מטפלת';
+    activeBanner.classList.remove('hidden');
+    bannerCard.className = 'bg-sky-50 border border-sky-300 text-sky-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
+    bannerIcon.textContent = '🏫';
+    bannerText.textContent = 'גננת/מטפלת — פתיחת קריאות תחזוקה חדשות בלבד';
+    elevateBtn.classList.add('hidden');
+    changePinBtn.classList.add('hidden');
+    if (lockBtn) lockBtn.textContent = '🔒 יציאה';
+
+    // Hide all app settings, admin tabs, shopping & SQL tools
+    if (shoppingBtn) shoppingBtn.classList.add('hidden');
+    if (syncBadge) syncBadge.classList.add('hidden');
+    if (mainNav) mainNav.classList.add('hidden');
+    if (cloudBanner) cloudBanner.classList.add('hidden');
+
+    if (techView) techView.classList.add('hidden');
+    if (leadView) leadView.classList.add('hidden');
+    if (adminView) adminView.classList.add('hidden');
+    if (teacherView) teacherView.classList.remove('hidden');
+  } else {
+    // VIEW MODE: Only open tickets & ticket-handling options
+    btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-black/40 border border-white/20 text-white text-xs font-extrabold active:scale-95 transition';
+    icon.textContent = '🔒';
+    label.textContent = 'איש שטח';
+    activeBanner.classList.add('hidden');
+
+    if (shoppingBtn) shoppingBtn.classList.remove('hidden');
+    if (syncBadge) syncBadge.classList.remove('hidden');
+    if (cloudBanner) cloudBanner.classList.add('hidden');
+    if (mainNav) {
+      mainNav.classList.remove('hidden');
+      mainNav.classList.remove('grid-cols-3');
+      mainNav.classList.add('grid-cols-2');
+    }
+    if (tabAdmin) tabAdmin.classList.add('hidden');
+    if (tabTechLabel) tabTechLabel.textContent = 'כל הקריאות הפתוחות';
+    if (tabLeadLabel) tabLeadLabel.textContent = 'לפי אזור ויישוב';
+    if (teacherView) teacherView.classList.add('hidden');
+
+    // Hide non-handling / closed / empty-garden UI elements
+    document.getElementById('techProgressStats')?.classList.add('hidden');
+    document.getElementById('techProgressBarWrap')?.classList.add('hidden');
+    document.getElementById('tf-done')?.classList.add('hidden');
+    document.getElementById('tf-all')?.classList.add('hidden');
+    document.getElementById('techAllGardensToggle')?.classList.add('hidden');
+
+    if (techFilter === 'done' || techFilter === 'all') {
+      techFilter = 'active';
+      setTechFilter('active');
+    }
+
+    document.getElementById('leadManagerTopRow')?.classList.add('hidden');
+    const leadGrid = document.getElementById('leadCountersGrid');
+    if (leadGrid) leadGrid.className = 'grid grid-cols-3 gap-2.5';
+    document.getElementById('leadDoneCounterCard')?.classList.add('hidden');
+    document.getElementById('leadAllGardensToggle')?.classList.add('hidden');
+
+    const leadStSel = document.getElementById('leadStatusFilter');
+    if (leadStSel) {
+      const allOpt = leadStSel.querySelector('option[value="ALL"]');
+      if (allOpt) allOpt.textContent = 'כל הפתוחות';
+      const doneOpt = leadStSel.querySelector('option[value="טופלה"]');
+      if (doneOpt) doneOpt.classList.add('hidden');
+      if (leadStSel.value === 'טופלה') leadStSel.value = 'ALL';
+    }
+
+    if (currentRole === 'admin') {
+      currentRole = 'tech';
+    }
+    switchRole(currentRole || 'tech');
+  }
+}
+
+function handleEditModeHeaderClick() {
+  if (editMode !== 'view') {
+    lockEditMode();
+  } else {
+    openPinUnlockModal(null, 'manager', false);
+  }
+}
+
+// Requires full Area Manager mode
+function requireManagerEditMode(actionFn) {
+  if (editMode === 'manager') {
+    if (typeof actionFn === 'function') actionFn();
+    return true;
+  }
+  openPinUnlockModal(actionFn, 'manager', true);
+  return false;
+}
+
+// Allows either Kindergarten Teacher mode or Area Manager mode
+function requireTicketOpenMode(actionFn) {
+  if (canOpenTickets()) {
+    if (typeof actionFn === 'function') actionFn();
+    return true;
+  }
+  openPinUnlockModal(actionFn, 'teacher', false);
+  return false;
+}
+
+function selectUnlockTarget(target) {
+  if (unlockTargetLocked && target !== selectedUnlockTarget) return;
+  selectedUnlockTarget = target;
+  const mgrTab = document.getElementById('unlockTab-manager');
+  const tchTab = document.getElementById('unlockTab-teacher');
+  const infoBox = document.getElementById('pinUnlockRoleInfo');
+  const err = document.getElementById('pinUnlockError');
+  if (err) err.classList.add('hidden');
+
+  if (target === 'manager') {
+    mgrTab.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm';
+    tchTab.className = unlockTargetLocked
+      ? 'py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
+      : 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    infoBox.className = 'bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 text-[11px] font-bold text-amber-950 text-center';
+    infoBox.textContent = 'מצב מנהלי אזור: גישה מלאה לעריכת כל הנתונים, הגדרות ושינוי קודים';
+  } else {
+    tchTab.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-sky-700 text-white shadow-sm';
+    mgrTab.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    infoBox.className = 'bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 text-[11px] font-bold text-sky-950 text-center';
+    infoBox.textContent = 'גננת/מטפלת: מיועד לפתיחת קריאות תחזוקה חדשות בלבד';
+  }
+
+  const inp = document.getElementById('pinUnlockInput');
+  if (inp) inp.focus();
+}
+
+function openPinUnlockModal(actionFn = null, defaultTarget = 'manager', lockTarget = false) {
+  pendingEditAction = actionFn;
+  unlockTargetLocked = Boolean(lockTarget);
+  const inp = document.getElementById('pinUnlockInput');
+  const err = document.getElementById('pinUnlockError');
+  const sub = document.getElementById('pinUnlockSubtitle');
+  if (inp) inp.value = '';
+  if (err) err.classList.add('hidden');
+  if (sub) {
+    sub.textContent = lockTarget
+      ? 'פעולה זו זמינה למנהלי אזור בלבד'
+      : 'בחר מצב והזן קוד גישה';
+  }
+  selectUnlockTarget(defaultTarget);
+  document.getElementById('pinUnlockModal').classList.remove('hidden');
+  setTimeout(() => { if (inp) inp.focus(); }, 60);
+}
+
+function closePinUnlockModal() {
+  document.getElementById('pinUnlockModal').classList.add('hidden');
+  pendingEditAction = null;
+  unlockTargetLocked = false;
+  flushPendingSyncIfIdle();
+}
+
+function evaluateEnteredPin(entered) {
+  if (!entered) return null;
+
+  // If both codes are currently identical (e.g., both 1234)
+  if (currentManagerPin === currentTeacherPin) {
+    if (entered === currentManagerPin) {
+      return { ok: true, mode: selectedUnlockTarget };
+    }
+    return null;
+  }
+
+  // Codes are distinct
+  if (entered === currentManagerPin) {
+    return { ok: true, mode: 'manager' };
+  }
+  if (entered === currentTeacherPin) {
+    if (unlockTargetLocked && selectedUnlockTarget === 'manager') {
+      return { ok: false, reason: '❌ קוד זה שייך לגננת/מטפלת — פעולה זו דורשת קוד מנהל אזור' };
+    }
+    return { ok: true, mode: 'teacher' };
+  }
+  return null;
+}
+
+function onPinUnlockTyping() {
+  const inp = document.getElementById('pinUnlockInput');
+  const err = document.getElementById('pinUnlockError');
+  if (err) err.classList.add('hidden');
+  if (!inp) return;
+  const entered = inp.value.trim();
+  const res = evaluateEnteredPin(entered);
+  if (res && res.ok) {
+    completePinUnlock(res.mode);
+  }
+}
+
+function submitPinUnlock(e) {
+  e.preventDefault();
+  const inp = document.getElementById('pinUnlockInput');
+  const err = document.getElementById('pinUnlockError');
+  const entered = (inp ? inp.value : '').trim();
+  const res = evaluateEnteredPin(entered);
+  if (res && res.ok) {
+    completePinUnlock(res.mode);
+  } else {
+    if (err) {
+      err.textContent = (res && res.reason) ? res.reason : '❌ קוד שגוי, נסה שוב';
+      err.classList.remove('hidden');
+    }
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+  }
+}
+
+function completePinUnlock(targetMode) {
+  editMode = targetMode;
+  try {
+    sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
+  } catch (e) {}
+  const actionToRun = pendingEditAction;
+  pendingEditAction = null;
+  unlockTargetLocked = false;
+  document.getElementById('pinUnlockModal').classList.add('hidden');
+  updateEditModeUi();
+  renderAll();
+  if (typeof actionToRun === 'function') {
+    actionToRun();
+  }
+}
+
+function lockEditMode() {
+  editMode = 'view';
+  pendingEditAction = null;
+  unlockTargetLocked = false;
+  try {
+    sessionStorage.removeItem(SESSION_EDIT_MODE_KEY);
+  } catch (e) {}
+  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
+  activeWorkTicketId = null;
+  activeAddressGardenId = null;
+  updateEditModeUi();
+  renderAll();
+  flushPendingSyncIfIdle();
+}
+
+function selectChangePinTarget(target) {
+  changePinTarget = target;
+  const tchBtn = document.getElementById('cpTarget-teacher');
+  const mgrBtn = document.getElementById('cpTarget-manager');
+  const roleLabel = document.getElementById('cpCurrentRoleLabel');
+  const curDisplay = document.getElementById('cpCurrentPinDisplay');
+  const msg = document.getElementById('cpFeedbackMsg');
+  if (msg) msg.classList.add('hidden');
+
+  if (target === 'teacher') {
+    tchBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-sky-700 text-white shadow-sm';
+    mgrBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    roleLabel.textContent = 'קוד גננת/מטפלת פעיל כרגע:';
+    curDisplay.textContent = currentTeacherPin;
+  } else {
+    mgrBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm';
+    tchBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    roleLabel.textContent = 'קוד מנהלי אזור פעיל כרגע:';
+    curDisplay.textContent = currentManagerPin;
+  }
+}
+
+function openChangePinModal() {
+  if (editMode !== 'manager') {
+    openPinUnlockModal(() => openChangePinModal(), 'manager', true);
+    return;
+  }
+  document.getElementById('cpNewInput').value = '';
+  document.getElementById('cpConfirmInput').value = '';
+  const msg = document.getElementById('cpFeedbackMsg');
+  msg.classList.add('hidden');
+  selectChangePinTarget('teacher');
+  document.getElementById('changePinModal').classList.remove('hidden');
+  setTimeout(() => document.getElementById('cpNewInput').focus(), 60);
+}
+
+function closeChangePinModal() {
+  document.getElementById('changePinModal').classList.add('hidden');
+  flushPendingSyncIfIdle();
+}
+
+async function submitChangePin(e) {
+  e.preventDefault();
+  if (editMode !== 'manager') return;
+  const next = document.getElementById('cpNewInput').value.trim();
+  const conf = document.getElementById('cpConfirmInput').value.trim();
+  const msg = document.getElementById('cpFeedbackMsg');
+
+  if (next.length < 4) {
+    msg.textContent = '❌ הקוד החדש חייב להכיל לפחות 4 תווים';
+    msg.className = 'text-center text-xs font-extrabold text-rose-600';
+    msg.classList.remove('hidden');
+    return;
+  }
+  if (next !== conf) {
+    msg.textContent = '❌ אימות הקוד החדש אינו תואם';
+    msg.className = 'text-center text-xs font-extrabold text-rose-600';
+    msg.classList.remove('hidden');
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  if (changePinTarget === 'teacher') {
+    currentTeacherPin = next;
+    try { localStorage.setItem(STORAGE_KEY_TEACHER_PIN, currentTeacherPin); } catch (err) {}
+    enqueueOfflineOp({
+      type: 'upsert_directory',
+      key: 'teacher_pin_code',
+      payload: [{ key: 'teacher_pin_code', value: currentTeacherPin, updated_at: nowIso }]
+    });
+  } else {
+    currentManagerPin = next;
+    try { localStorage.setItem(STORAGE_KEY_MANAGER_PIN, currentManagerPin); } catch (err) {}
+    enqueueOfflineOp({
+      type: 'upsert_directory',
+      key: 'manager_pin_code',
+      payload: [{ key: 'manager_pin_code', value: currentManagerPin, updated_at: nowIso }]
+    });
+  }
+
+  document.getElementById('cpCurrentPinDisplay').textContent = next;
+  document.getElementById('cpNewInput').value = '';
+  document.getElementById('cpConfirmInput').value = '';
+
+  msg.textContent = changePinTarget === 'teacher'
+    ? '✅ קוד גננת/מטפלת עודכן וסונכרן בהצלחה!'
+    : '✅ קוד מנהלי האזור עודכן וסונכרן בהצלחה!';
+  msg.className = 'text-center text-xs font-extrabold text-emerald-700';
+  msg.classList.remove('hidden');
+
+  await flushOfflineOutbox();
+}
+
+function makeId(prefix = 'id') {
+  return prefix + '-' + Math.random().toString(36).slice(2, 9);
+}
+
+function inferRegionFromTown(town) {
+  const t = String(town || '').trim();
+  if (SHOMRON_TOWNS.includes(t)) return 'השומרון';
+  return regionsList[0] || 'השומרון';
+}
+
+function extractTownFromGardenLabel(label) {
+  const s = String(label || '').trim();
+  if (s.includes(' - ')) {
+    const parts = s.split(' - ');
+    const candidate = parts[parts.length - 1].trim();
+    if (candidate) return candidate;
+  }
+  if (s.includes('-')) {
+    const parts = s.split('-');
+    const candidate = parts[parts.length - 1].trim();
+    if (candidate) return candidate;
+  }
+  for (const town of SHOMRON_TOWNS) {
+    if (s.includes(town)) return town;
+  }
+  return '';
+}
+
+function normalizeGarden(item, idx = 0) {
+  if (typeof item === 'string') {
+    const town = extractTownFromGardenLabel(item) || 'כללי';
+    return {
+      id: 'g-' + idx + '-' + encodeURIComponent(item).slice(0, 12),
+      name: item.trim(),
+      town,
+      region: inferRegionFromTown(town),
+      address: '',
+      lat: null,
+      lng: null
+    };
+  }
+  const name = String(item.name || item.kindergarten || '').trim();
+  const town = String(item.town || extractTownFromGardenLabel(name) || 'כללי').trim();
+  const region = String(item.region || inferRegionFromTown(town)).trim();
+  return {
+    id: item.id || makeId('g'),
+    name,
+    town,
+    region,
+    address: String(item.address || '').trim(),
+    lat: typeof item.lat === 'number' ? item.lat : null,
+    lng: typeof item.lng === 'number' ? item.lng : null
+  };
+}
+
+function normalizeManager(item, idx = 0) {
+  if (typeof item === 'string') {
+    return { id: 'am-' + idx, name: item.trim(), region: regionsList[0] || 'השומרון' };
+  }
+  return {
+    id: item.id || makeId('am'),
+    name: String(item.name || '').trim(),
+    region: String(item.region || 'ALL').trim()
+  };
+}
+
+function gardenDisplayTitle(g) {
+  if (!g) return '';
+  if (g.town && !g.name.includes(g.town)) {
+    return `${g.name} - ${g.town}`;
+  }
+  return g.name;
+}
+
+function stripTownSuffix(name, town) {
+  let n = String(name || '').trim();
+  const t = String(town || '').trim();
+  if (t) {
+    const suffix1 = ' - ' + t;
+    const suffix2 = '-' + t;
+    if (n.endsWith(suffix1)) n = n.slice(0, -suffix1.length).trim();
+    else if (n.endsWith(suffix2)) n = n.slice(0, -suffix2.length).trim();
+  }
+  return n;
+}
+
+function findMatchingGardensForMerge(excludeId, candidateName, candidateTown) {
+  const cleanName = String(candidateName || '').trim();
+  const cleanTown = String(candidateTown || '').trim();
+  if (!cleanName) return [];
+
+  const candidateBase = stripTownSuffix(cleanName, cleanTown);
+  const candidateDisplay = gardenDisplayTitle({ name: cleanName, town: cleanTown });
+
+  return gardensList.filter(g => {
+    if (g.id === excludeId) return false;
+    const gBase = stripTownSuffix(g.name, g.town);
+    const gDisplay = gardenDisplayTitle(g);
+    const gTown = (g.town || '').trim();
+
+    if (gDisplay === candidateDisplay) return true;
+    if (g.name.trim() === cleanName && gTown === cleanTown) return true;
+    if (gBase && candidateBase && gBase === candidateBase && gTown === cleanTown) return true;
+    return false;
+  });
+}
+
+function findGardenRecord(kindergartenLabel, fallbackTown = '') {
+  const clean = String(kindergartenLabel || '').trim();
+  let found = gardensList.find(g => g.name === clean || gardenDisplayTitle(g) === clean);
+  if (!found && clean) {
+    found = gardensList.find(g => clean.startsWith(g.name) && (!fallbackTown || g.town === fallbackTown));
+  }
+  return found || null;
+}
+
+function resolveTicketContext(t) {
+  const g = findGardenRecord(t.kindergarten, t.town);
+  const town = (g && g.town) || t.town || extractTownFromGarden(t.kindergarten) || 'ללא יישוב';
+  const region = (g && g.region) || inferRegionFromTown(town);
+  const address = (g && g.address) || '';
+  const lat = (g && g.lat) || null;
+  const lng = (g && g.lng) || null;
+  return { garden: g, town, region, address, lat, lng };
+}
+
+function extractTownFromGarden(name) {
+  return extractTownFromGardenLabel(name) || 'כללי';
+}
+
+function formatHebrewDateShort(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return '';
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  const diffDays = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+  let rel = '';
+  if (diffDays <= 0) rel = 'היום';
+  else if (diffDays === 1) rel = 'אתמול';
+  else rel = `לפני ${diffDays} ימים`;
+  return `${day}/${month}/${year} (${rel})`;
+}
+
+function getLastMaintenanceInfoForGarden(gardenObj, fallbackLabel) {
+  const matching = tickets.filter(t => {
+    const ctx = resolveTicketContext(t);
+    if (gardenObj && ctx.garden && ctx.garden.id === gardenObj.id) return true;
+    return t.kindergarten === fallbackLabel;
+  });
+  const closed = matching
+    .filter(t => t.status === 'טופלה')
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+
+  if (closed.length) {
+    const latest = closed[0];
+    const dateStr = formatHebrewDateShort(latest.created_at);
+    return {
+      hasHistory: true,
+      closedTickets: closed,
+      label: dateStr ? `טיפול אחרון: ${dateStr} • ${latest.title}` : `טיפול אחרון: ${latest.title}`
+    };
+  }
+  return {
+    hasHistory: false,
+    closedTickets: [],
+    label: 'טרם תועדו טיפולים קודמים בגן זה'
+  };
+}
+
+function buildNavigationInfo(gardenObj, fallbackLabel, fallbackTown) {
+  const town = (gardenObj && gardenObj.town) || fallbackTown || extractTownFromGardenLabel(fallbackLabel);
+  const addr = (gardenObj && gardenObj.address) || '';
+  const lat = gardenObj && gardenObj.lat;
+  const lng = gardenObj && gardenObj.lng;
+
+  if (typeof lat === 'number' && typeof lng === 'number') {
+    return {
+      hasExact: true,
+      label: `📍 נ.צ. GPS שמורות (${lat.toFixed(5)}, ${lng.toFixed(5)})${addr ? ' • ' + addr : ''}`,
+      wazeUrl: `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`,
+      mapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+    };
+  }
+
+  if (addr) {
+    const coordMatch = addr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+    if (coordMatch) {
+      return {
+        hasExact: true,
+        label: `📍 נ.צ. GPS: ${coordMatch[1]}, ${coordMatch[2]}`,
+        wazeUrl: `https://waze.com/ul?ll=${coordMatch[1]},${coordMatch[2]}&navigate=yes`,
+        mapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${coordMatch[1]},${coordMatch[2]}`
+      };
+    }
+    if (addr.startsWith('http://') || addr.startsWith('https://')) {
+      return {
+        hasExact: true,
+        label: `🔗 קישור ניווט שמור לגן`,
+        wazeUrl: addr,
+        mapsUrl: addr
+      };
+    }
+    const fullAddr = (town && !addr.includes(town)) ? `${addr}, ${town}` : addr;
+    return {
+      hasExact: true,
+      label: `📌 ${fullAddr}`,
+      wazeUrl: `https://waze.com/ul?q=${encodeURIComponent(fullAddr)}&navigate=yes`,
+      mapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullAddr)}`
+    };
+  }
+
+  const fallbackQuery = [fallbackLabel, town, 'ישראל'].filter(Boolean).join(', ');
+  return {
+    hasExact: false,
+    label: '⚠️ לא הוגדרה כתובת רחוב / GPS לגן זה',
+    wazeUrl: `https://waze.com/ul?q=${encodeURIComponent(fallbackQuery)}&navigate=yes`,
+    mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fallbackQuery)}`
+  };
+}
+
+function isAnyModalOpen() {
+  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal'];
+  return modalIds.some(id => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains('hidden');
+  });
+}
+
+function requestBackgroundSync() {
+  if (isAnyModalOpen()) {
+    pendingBackgroundSync = true;
+    return;
+  }
+  pendingBackgroundSync = false;
+  syncFromCloud(false);
+}
+
+function flushPendingSyncIfIdle() {
+  if (pendingBackgroundSync && !isAnyModalOpen()) {
+    pendingBackgroundSync = false;
+    syncFromCloud(false);
+  }
+}
+
+// ==================== OFFLINE SYNC QUEUE (OUTBOX) ====================
+function enqueueOfflineOp(op) {
+  offlineOutbox = offlineOutbox.filter(item => !(item.type === op.type && item.key === op.key));
+  offlineOutbox.push({ ...op, queuedAt: new Date().toISOString() });
+  saveLocalCache();
+  updateOfflineQueueBanner();
+}
+
+function updateOfflineQueueBanner() {
+  const banner = document.getElementById('offlineQueueBanner');
+  const countEl = document.getElementById('offlineQueueCount');
+  if (!banner || !countEl) return;
+  if (offlineOutbox.length > 0) {
+    countEl.textContent = String(offlineOutbox.length);
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+async function flushOfflineOutbox() {
+  if (!offlineOutbox.length) return true;
+  const remaining = [];
+  let hadError = false;
+
+  for (const op of offlineOutbox) {
+    try {
+      if (op.type === 'upsert_ticket') {
+        const { error } = await sb.from('tickets').upsert(op.payload, { onConflict: 'id' });
+        if (error) {
+          remaining.push(op);
+          hadError = true;
+        }
+      } else if (op.type === 'delete_ticket') {
+        const { error } = await sb.from('tickets').delete().eq('id', op.key);
+        if (error) {
+          remaining.push(op);
+          hadError = true;
+        }
+      } else if (op.type === 'upsert_directory') {
+        const { error } = await sb.from('app_config').upsert(op.payload, { onConflict: 'key' });
+        if (error) {
+          remaining.push(op);
+          hadError = true;
+        }
+      }
+    } catch (e) {
+      remaining.push(op);
+      hadError = true;
+    }
+  }
+
+  offlineOutbox = remaining;
+  saveLocalCache();
+  updateOfflineQueueBanner();
+  return !hadError;
+}
+
+function setSyncState(state, detailMsg = '') {
+  const dot = document.getElementById('syncDot');
+  const txt = document.getElementById('syncText');
+  const banner = document.getElementById('cloudWarningBanner');
+  const modalStatus = document.getElementById('sqlModalStatusText');
+
+  if (offlineOutbox.length > 0 && state !== 'syncing') {
+    dot.className = 'w-2 h-2 rounded-full bg-rose-400 animate-ping';
+    if (txt) txt.textContent = `תור סנכרון (${offlineOutbox.length})`;
+    return;
+  }
+
+  if (state === 'online') {
+    dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+    if (txt) txt.textContent = 'מסונכרן אונליין';
+    banner.classList.add('hidden');
+    if (modalStatus) modalStatus.textContent = '✅ מחובר ומסונכרן בזמן אמת מול Supabase';
+  } else if (state === 'syncing') {
+    dot.className = 'w-2 h-2 rounded-full bg-amber-300 animate-ping';
+    if (txt) txt.textContent = 'מסנכרן...';
+  } else if (state === 'sql_needed') {
+    dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+    if (txt) txt.textContent = isManagerMode() ? 'נדרש SQL' : 'אופליין';
+    if (isManagerMode()) {
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+    if (detailMsg) {
+      document.getElementById('cloudWarningMsg').textContent = detailMsg;
+      if (modalStatus) modalStatus.textContent = '⚠️ ' + detailMsg;
+    }
+  } else {
+    dot.className = 'w-2 h-2 rounded-full bg-rose-400';
+    if (txt) txt.textContent = 'אופליין';
+    if (detailMsg && modalStatus) modalStatus.textContent = '❌ ' + detailMsg;
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAttr(str) {
+  return String(str || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function getAllRegions() {
+  const set = new Set(regionsList);
+  gardensList.forEach(g => { if (g.region) set.add(g.region); });
+  areaManagersList.forEach(m => { if (m.region && m.region !== 'ALL') set.add(m.region); });
+  return Array.from(set);
+}
+
+function getTownsForRegion(regionFilter = 'ALL') {
+  const set = new Set();
+  gardensList.forEach(g => {
+    if (regionFilter === 'ALL' || g.region === regionFilter) {
+      if (g.town) set.add(g.town);
+    }
+  });
+  tickets.forEach(tk => {
+    const ctx = resolveTicketContext(tk);
+    if (regionFilter === 'ALL' || ctx.region === regionFilter) {
+      if (ctx.town) set.add(ctx.town);
+    }
+  });
+  return Array.from(set);
+}
+
+function loadLocalCache() {
+  gardensList = DEFAULT_GARDEN_STRINGS.map((s, i) => normalizeGarden(s, i));
+
+  try {
+    const ob = localStorage.getItem(STORAGE_KEY_OUTBOX);
+    if (ob) {
+      const parsed = JSON.parse(ob);
+      if (Array.isArray(parsed)) offlineOutbox = parsed;
+    }
+  } catch (e) {}
+
+  try {
+    const r = localStorage.getItem(STORAGE_KEY_REGIONS);
+    if (r) {
+      const parsed = JSON.parse(r);
+      if (Array.isArray(parsed) && parsed.length) regionsList = parsed;
+    }
+  } catch (e) {}
+
+  try {
+    const m = localStorage.getItem(STORAGE_KEY_MANAGERS);
+    if (m) {
+      const parsed = JSON.parse(m);
+      if (Array.isArray(parsed) && parsed.length) areaManagersList = parsed.map(normalizeManager);
+    }
+  } catch (e) {}
+
+  try {
+    const s = localStorage.getItem(STORAGE_KEY_STAFF) || localStorage.getItem('perach_shomron_staff_v3');
+    if (s) {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed) && parsed.length) staffList = parsed;
+    }
+  } catch (e) {}
+
+  try {
+    const g = localStorage.getItem(STORAGE_KEY_GARDENS) || localStorage.getItem('perach_shomron_gardens_v3');
+    if (g !== null) {
+      const parsed = JSON.parse(g);
+      if (Array.isArray(parsed)) gardensList = parsed.map((item, i) => normalizeGarden(item, i));
+    }
+  } catch (e) {}
+
+  try {
+    const cached = localStorage.getItem(STORAGE_KEY_TICKETS) || localStorage.getItem('perach_shomron_tickets_v3');
+    if (cached !== null) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) tickets = parsed;
+    }
+  } catch (e) {}
+}
+
+function saveLocalCache() {
+  localStorage.setItem(STORAGE_KEY_REGIONS, JSON.stringify(regionsList));
+  localStorage.setItem(STORAGE_KEY_MANAGERS, JSON.stringify(areaManagersList));
+  localStorage.setItem(STORAGE_KEY_STAFF, JSON.stringify(staffList));
+  localStorage.setItem(STORAGE_KEY_GARDENS, JSON.stringify(gardensList));
+  localStorage.setItem(STORAGE_KEY_TICKETS, JSON.stringify(tickets));
+  localStorage.setItem(STORAGE_KEY_OUTBOX, JSON.stringify(offlineOutbox));
+  localStorage.setItem(STORAGE_KEY_MANAGER_PIN, currentManagerPin);
+  localStorage.setItem(STORAGE_KEY_TEACHER_PIN, currentTeacherPin);
+}
+
+async function syncFromCloud(seedIfEmpty = false) {
+  if (isSyncingNow) return;
+  isSyncingNow = true;
+  setSyncState('syncing');
+
+  try {
+    if (offlineOutbox.length > 0) {
+      const flushed = await flushOfflineOutbox();
+      if (!flushed) {
+        setSyncState('offline', 'ממתין לחיבור לרשת לסנכרון התור');
+        isSyncingNow = false;
+        return;
+      }
+    }
+
+    const [ticketsRes, configRes] = await Promise.all([
+      sb.from('tickets').select('*').order('created_at', { ascending: false }),
+      sb.from('app_config').select('*')
+    ]);
+
+    if (ticketsRes.error) {
+      if (ticketsRes.error.code === '42P01' || ticketsRes.error.code === 'PGRST205') {
+        setSyncState('sql_needed', 'טבלת tickets עדיין לא הוקמה ב-Supabase. לחץ על "הצג SQL" והרץ אותו.');
+      } else {
+        setSyncState('sql_needed', 'שגיאת גישה לטבלת tickets: ' + ticketsRes.error.message);
+      }
+      isSyncingNow = false;
+      return;
+    }
+
+    if (Array.isArray(ticketsRes.data)) {
+      tickets = ticketsRes.data.map(t => ({
+        ...t,
+        town: t.town || extractTownFromGarden(t.kindergarten),
+        materials: Array.isArray(t.materials) ? t.materials : []
+      }));
+    }
+
+    if (configRes.error) {
+      setSyncState('sql_needed', 'הקריאות מסונכרנות, אך טבלת app_config חסרה. לחץ "הצג SQL" להוספה.');
+      saveLocalCache();
+      syncDirectoryControls();
+      renderAll();
+      isSyncingNow = false;
+      return;
+    }
+
+    const rows = configRes.data || [];
+    const regionsRow = rows.find(r => r.key === 'regions');
+    const managersRow = rows.find(r => r.key === 'area_managers');
+    const gardensRow = rows.find(r => r.key === 'gardens');
+    const staffRow = rows.find(r => r.key === 'staff');
+    const mgrPinRow = rows.find(r => r.key === 'manager_pin_code');
+    const tchPinRow = rows.find(r => r.key === 'teacher_pin_code');
+
+    const upserts = [];
+
+    if (regionsRow && Array.isArray(regionsRow.value) && regionsRow.value.length) {
+      regionsList = regionsRow.value;
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'regions', value: regionsList, updated_at: new Date().toISOString() });
+    }
+
+    if (managersRow && Array.isArray(managersRow.value)) {
+      areaManagersList = managersRow.value.map(normalizeManager);
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'area_managers', value: areaManagersList, updated_at: new Date().toISOString() });
+    }
+
+    if (gardensRow && Array.isArray(gardensRow.value)) {
+      gardensList = gardensRow.value.map((item, i) => normalizeGarden(item, i));
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'gardens', value: gardensList, updated_at: new Date().toISOString() });
+    }
+
+    if (staffRow && Array.isArray(staffRow.value) && staffRow.value.length) {
+      staffList = staffRow.value;
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'staff', value: staffList, updated_at: new Date().toISOString() });
+    }
+
+    if (mgrPinRow && mgrPinRow.value !== null && mgrPinRow.value !== undefined && String(mgrPinRow.value).trim().length >= 4) {
+      currentManagerPin = String(mgrPinRow.value).trim();
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'manager_pin_code', value: currentManagerPin, updated_at: new Date().toISOString() });
+    }
+
+    if (tchPinRow && tchPinRow.value !== null && tchPinRow.value !== undefined && String(tchPinRow.value).trim().length >= 4) {
+      currentTeacherPin = String(tchPinRow.value).trim();
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'teacher_pin_code', value: currentTeacherPin, updated_at: new Date().toISOString() });
+    }
+
+    if (upserts.length) {
+      await sb.from('app_config').upsert(upserts, { onConflict: 'key' });
+    }
+
+    saveLocalCache();
+    syncDirectoryControls();
+    renderAll();
+    setSyncState('online');
+  } catch (err) {
+    setSyncState('offline', err.message || 'אין חיבור לרשת');
+  } finally {
+    isSyncingNow = false;
+  }
+}
+
+async function persistDirectoryState(undoSnapshotToUse = null, actionLabel = 'עודכנו הגדרות המערכת') {
+  const nowIso = new Date().toISOString();
+  const payload = [
+    { key: 'regions', value: regionsList, updated_at: nowIso },
+    { key: 'area_managers', value: areaManagersList, updated_at: nowIso },
+    { key: 'gardens', value: gardensList, updated_at: nowIso },
+    { key: 'staff', value: staffList, updated_at: nowIso }
+  ];
+
+  enqueueOfflineOp({ type: 'upsert_directory', key: 'directory_bundle', payload });
+  saveLocalCache();
+  syncDirectoryControls();
+  renderAll();
+
+  if (undoSnapshotToUse) {
+    startUndoWindow(undoSnapshotToUse, actionLabel);
+  } else {
+    await commitOutboxNow();
+  }
+}
+
+function setupRealtime() {
+  sb.channel('perach-live-sync-v5')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, () => {
+      requestBackgroundSync();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'app_config' }, () => {
+      requestBackgroundSync();
+    })
+    .subscribe();
+}
+
+function syncDirectoryControls() {
+  const regions = getAllRegions();
+  document.getElementById('headerRegionCount').textContent = String(regions.length);
+  document.getElementById('headerGardenCount').textContent = String(gardensList.length);
+  document.getElementById('admRegionCount').textContent = String(regions.length);
+  document.getElementById('admGardenCount').textContent = String(gardensList.length);
+
+  const waitingCount = tickets.filter(t => t.status === 'ממתין לחלק').length;
+  document.getElementById('headerShoppingBadge').textContent = String(waitingCount);
+
+  const techSel = document.getElementById('techSelector');
+  const prevTech = selectedTechView;
+  techSel.innerHTML = `
+    <option value="ALL">כל אנשי השטח (${staffList.join(', ')})</option>
+    ${staffList.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(name)}</option>`).join('')}
+  `;
+  if (prevTech === 'ALL' || staffList.includes(prevTech)) {
+    techSel.value = prevTech;
+  } else {
+    techSel.value = 'ALL';
+    selectedTechView = 'ALL';
+  }
+
+  const techRegSel = document.getElementById('techRegionFilter');
+  const prevTechReg = techRegSel.value || 'ALL';
+  techRegSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+    regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+  techRegSel.value = (prevTechReg === 'ALL' || regions.includes(prevTechReg)) ? prevTechReg : 'ALL';
+
+  const mgrSel = document.getElementById('leadManagerSelector');
+  mgrSel.innerHTML = `<option value="ALL">כל מנהלי האזור (${areaManagersList.length})</option>` +
+    areaManagersList.map(m => `<option value="${escapeAttr(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.region === 'ALL' ? 'ארצי' : m.region)})</option>`).join('');
+  if (selectedManagerView === 'ALL' || areaManagersList.some(m => m.id === selectedManagerView)) {
+    mgrSel.value = selectedManagerView;
+  } else {
+    mgrSel.value = 'ALL';
+    selectedManagerView = 'ALL';
+  }
+
+  const leadRegSel = document.getElementById('leadRegionFilter');
+  const prevLeadReg = leadRegSel.value || 'ALL';
+  leadRegSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+    regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+  leadRegSel.value = (prevLeadReg === 'ALL' || regions.includes(prevLeadReg)) ? prevLeadReg : 'ALL';
+
+  const townSel = document.getElementById('leadTownFilter');
+  const prevTown = townSel.value || 'ALL';
+  const towns = getTownsForRegion(leadRegSel.value);
+  townSel.innerHTML = `<option value="ALL">כל היישובים (${towns.length})</option>` +
+    towns.map(t => `<option value="${escapeAttr(t)}">${escapeHtml(t)}</option>`).join('');
+  townSel.value = (prevTown === 'ALL' || towns.includes(prevTown)) ? prevTown : 'ALL';
+
+  const newTicketModal = document.getElementById('newTicketModal');
+  const isTicketModalOpen = newTicketModal && !newTicketModal.classList.contains('hidden');
+
+  const ntAssigned = document.getElementById('ntAssigned');
+  const prevAssigned = ntAssigned.value;
+  ntAssigned.innerHTML = `
+    ${staffList.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(name)}</option>`).join('')}
+    <option value="לא משויך">ללא שיוך כרגע</option>
+  `;
+  if (prevAssigned && (staffList.includes(prevAssigned) || prevAssigned === 'לא משויך')) {
+    ntAssigned.value = prevAssigned;
+  } else if (staffList.length) {
+    ntAssigned.value = staffList[0];
+  }
+
+  const tchRegSel = document.getElementById('teacherRegionFilter');
+  if (tchRegSel) {
+    const prevTchReg = tchRegSel.value || 'ALL';
+    tchRegSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+      regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    tchRegSel.value = (prevTchReg === 'ALL' || regions.includes(prevTchReg)) ? prevTchReg : 'ALL';
+
+    const tchTownSel = document.getElementById('teacherTownFilter');
+    if (tchTownSel) {
+      const prevTchTown = tchTownSel.value || 'ALL';
+      const tchTowns = getTownsForRegion(tchRegSel.value);
+      tchTownSel.innerHTML = `<option value="ALL">כל היישובים (${tchTowns.length})</option>` +
+        tchTowns.map(t => `<option value="${escapeAttr(t)}">${escapeHtml(t)}</option>`).join('');
+      tchTownSel.value = (prevTchTown === 'ALL' || tchTowns.includes(prevTchTown)) ? prevTchTown : 'ALL';
+    }
+  }
+
+  if (!isTicketModalOpen) {
+    const ntReg = document.getElementById('ntRegion');
+    ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    populateNewTicketGardens();
+  }
+}
+
+function populateNewTicketGardens(preferredGardenId = null) {
+  const ntReg = document.getElementById('ntRegion').value;
+  const ntGardenSel = document.getElementById('ntGardenSelect');
+  const filteredGardens = gardensList.filter(g => !ntReg || g.region === ntReg);
+  const listToUse = filteredGardens.length ? filteredGardens : gardensList;
+
+  ntGardenSel.innerHTML = listToUse.map(g =>
+    `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenDisplayTitle(g))}</option>`
+  ).join('') + `<option value="__CUSTOM__">+ הקלד שם גן אחר...</option>`;
+
+  if (preferredGardenId && listToUse.some(g => g.id === preferredGardenId)) {
+    ntGardenSel.value = preferredGardenId;
+  }
+  onGardenSelectChange();
+}
+
+function getRegionalAssignee(regionVal) {
+  const reg = String(regionVal || '').trim();
+  const regionalMgr = areaManagersList.find(m => m.region === reg) || areaManagersList.find(m => m.region === 'ALL');
+  if (regionalMgr && regionalMgr.name) {
+    return regionalMgr.name;
+  }
+  return staffList[0] || 'לא משויך';
+}
+
+function syncNewTicketRegionalAssignee() {
+  const regSel = document.getElementById('ntRegion');
+  const assignedSel = document.getElementById('ntAssigned');
+  if (!regSel || !assignedSel) return;
+  const defaultAssignee = getRegionalAssignee(regSel.value);
+  if (staffList.includes(defaultAssignee)) {
+    assignedSel.value = defaultAssignee;
+  }
+}
+
+function onNewTicketRegionChange() {
+  populateNewTicketGardens();
+  syncNewTicketRegionalAssignee();
+}
+
+function onGardenSelectChange() {
+  const sel = document.getElementById('ntGardenSelect');
+  const customInp = document.getElementById('ntCustomGarden');
+  const townInp = document.getElementById('ntTown');
+  const addrInp = document.getElementById('ntAddress');
+  const addrWrap = document.getElementById('ntAddressWrapper');
+  const regSel = document.getElementById('ntRegion');
+  if (!sel) return;
+
+  if (sel.value === '__CUSTOM__') {
+    customInp.classList.remove('hidden');
+    customInp.required = true;
+    addrInp.value = '';
+    if (addrWrap) addrWrap.classList.remove('hidden');
+  } else {
+    customInp.classList.add('hidden');
+    customInp.required = false;
+    if (addrWrap) {
+      if (isManagerMode()) addrWrap.classList.remove('hidden');
+      else addrWrap.classList.add('hidden');
+    }
+    const g = gardensList.find(x => x.id === sel.value);
+    if (g) {
+      townInp.value = g.town || '';
+      addrInp.value = g.address || '';
+      if (g.region) regSel.value = g.region;
+      syncNewTicketRegionalAssignee();
+    }
+  }
+}
+
+function onTechSelectorChange() {
+  selectedTechView = document.getElementById('techSelector').value;
+  renderAll();
+}
+
+function onManagerSelectorChange() {
+  selectedManagerView = document.getElementById('leadManagerSelector').value;
+  const leadRegSel = document.getElementById('leadRegionFilter');
+  if (selectedManagerView === 'ALL') {
+    leadRegSel.value = 'ALL';
+  } else {
+    const mgr = areaManagersList.find(m => m.id === selectedManagerView);
+    if (mgr && mgr.region && mgr.region !== 'ALL') {
+      leadRegSel.value = mgr.region;
+    } else {
+      leadRegSel.value = 'ALL';
+    }
+  }
+  onLeadRegionFilterChange();
+}
+
+function onLeadRegionFilterChange() {
+  const leadRegSel = document.getElementById('leadRegionFilter');
+  const townSel = document.getElementById('leadTownFilter');
+  const towns = getTownsForRegion(leadRegSel.value);
+  townSel.innerHTML = `<option value="ALL">כל היישובים (${towns.length})</option>` +
+    towns.map(t => `<option value="${escapeAttr(t)}">${escapeHtml(t)}</option>`).join('');
+  townSel.value = 'ALL';
+  renderAll();
+}
+
+// ==================== SHOW ALL GARDENS TOGGLE ====================
+function setShowAllGardens(val) {
+  showAllGardens = Boolean(val);
+  const activeCls = 'px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white transition';
+  const inactiveCls = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition';
+
+  ['tech', 'lead'].forEach(prefix => {
+    const allBtn = document.getElementById(`sag-${prefix}-all`);
+    const openBtn = document.getElementById(`sag-${prefix}-open`);
+    if (allBtn && openBtn) {
+      allBtn.className = showAllGardens ? activeCls : inactiveCls;
+      openBtn.className = !showAllGardens ? activeCls : inactiveCls;
+    }
+  });
+
+  renderAll();
+}
+
+function toggleGardenClosedHistory(gardenKey) {
+  expandedClosedGardens[gardenKey] = !expandedClosedGardens[gardenKey];
+  renderAll();
+}
+
+// ==================== CONSOLIDATED SHOPPING MODAL ====================
+function openShoppingModal() {
+  renderShoppingList();
+  document.getElementById('shoppingModal').classList.remove('hidden');
+}
+
+function closeShoppingModal() {
+  document.getElementById('shoppingModal').classList.add('hidden');
+  flushPendingSyncIfIdle();
+}
+
+function renderShoppingList() {
+  const container = document.getElementById('shoppingListContainer');
+  const waitingTickets = tickets.filter(t => t.status === 'ממתין לחלק');
+
+  if (!waitingTickets.length) {
+    container.innerHTML = `
+      <div class="bg-slate-50 rounded-2xl p-6 text-center border border-slate-200/80">
+        <div class="text-3xl mb-1.5">✅</div>
+        <div class="text-sm font-extrabold text-slate-800">אין קריאות שממתינות לחלק כרגע</div>
+        <p class="text-xs text-slate-500 mt-1">כל קריאה שתסומן כ"ממתין לחלק" תופיע כאן אוטומטית.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = waitingTickets.map(t => {
+    const ctx = resolveTicketContext(t);
+    const mats = Array.isArray(t.materials) ? t.materials : [];
+    const partsBadgeHtml = mats.length
+      ? `<div class="flex flex-wrap gap-1.5 mt-2">${mats.map(m => `<span class="bg-purple-100 text-purple-950 border border-purple-300 text-xs font-extrabold px-2.5 py-0.5 rounded-lg">📦 ${escapeHtml(m)}</span>`).join('')}</div>`
+      : `<div class="text-xs text-purple-800 font-semibold mt-1">פרטי חלק: ${escapeHtml(t.description || t.notes || t.title)}</div>`;
+
+    return `
+      <div class="bg-purple-50/60 border border-purple-200 rounded-2xl p-3 space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="text-[11px] font-extrabold text-purple-800 bg-purple-100 px-2 py-0.5 rounded">${escapeHtml(ctx.region)} • ${escapeHtml(ctx.town)}</span>
+            <h4 class="text-sm font-extrabold text-slate-900 mt-1">🏫 ${escapeHtml(t.kindergarten)}</h4>
+            <p class="text-xs font-bold text-slate-700">${escapeHtml(t.title)}</p>
+          </div>
+          <span class="text-[11px] font-extrabold text-slate-500">${escapeHtml(t.id)}</span>
+        </div>
+        ${partsBadgeHtml}
+        <div class="flex items-center gap-2 pt-1.5 border-t border-purple-200/70">
+          <button type="button" onclick="markPartSupplied('${t.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold py-2 px-3 rounded-xl shadow-sm transition">
+            ✅ החלק סופק ← העבר לבטיפול
+          </button>
+          <button type="button" onclick="requireManagerEditMode(() => { closeShoppingModal(); openWorkModal('${t.id}'); })" class="bg-white border border-slate-300 text-slate-800 text-xs font-bold py-2 px-3 rounded-xl">
+            ${isManagerMode() ? 'ערוך' : '🔒 ערוך'}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// Allowed in View Mode as well (only changes status of existing ticket)
+async function markPartSupplied(ticketId) {
+  const t = tickets.find(x => x.id === ticketId);
+  if (!t) return;
+  const cleanedMaterials = (t.materials || []).map(m => m.replace(/^חסר:\s*/, ''));
+  await saveTicket({
+    ...t,
+    status: 'בטיפול',
+    materials: cleanedMaterials
+  });
+  renderShoppingList();
+}
+
+function copyShoppingListWhatsApp() {
+  const waitingTickets = tickets.filter(t => t.status === 'ממתין לחלק');
+  if (!waitingTickets.length) return;
+
+  const lines = ['*רשימת הצטיידות / חלקים חסרים • עמותת פרח* 🛒', ''];
+  waitingTickets.forEach((t, idx) => {
+    const ctx = resolveTicketContext(t);
+    const parts = (t.materials && t.materials.length)
+      ? t.materials.map(m => m.replace(/^חסר:\s*/, '')).join(', ')
+      : (t.description || t.title);
+    lines.push(`${idx + 1}. *${t.kindergarten}* (${ctx.town}): ${parts} — [${t.title}]`);
+  });
+
+  const text = lines.join('\n');
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = document.getElementById('copyShoppingBtn');
+    btn.textContent = '✅ הועתק! הדבק בוואטסאפ';
+    setTimeout(() => { btn.textContent = '💬 העתק רשימת קניות לוואטסאפ'; }, 2500);
+  });
+}
+
+// ==================== DIRECTORY MODAL (REQUIRES MANAGER EDIT MODE) ====================
+function openDirectoryModal(initialTab = 'gardens') {
+  if (!isManagerMode()) {
+    openPinUnlockModal(() => openDirectoryModal(initialTab), 'manager', true);
+    return;
+  }
+  switchDirTab(initialTab);
+  renderDirectoryLists();
+  document.getElementById('directoryModal').classList.remove('hidden');
+}
+
+function switchDirTab(tab) {
+  ['gardens', 'regions', 'managers', 'staff'].forEach(t => {
+    const btn = document.getElementById('dtab-' + t);
+    const panel = document.getElementById('dpanel-' + t);
+    if (t === tab) {
+      btn.className = 'py-2 rounded-lg bg-white text-teal-900 shadow-sm';
+      panel.classList.remove('hidden');
+    } else {
+      btn.className = 'py-2 rounded-lg text-slate-600 hover:bg-white/60';
+      panel.classList.add('hidden');
+    }
+  });
+}
+
+async function closeDirectoryModal() {
+  document.getElementById('directoryModal').classList.add('hidden');
+  flushPendingSyncIfIdle();
+}
+
+function renderDirectoryLists() {
+  updateRestoreBackupButtonUi();
+  const regions = getAllRegions();
+
+  const regionOpts = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+  const newGardenReg = document.getElementById('newGardenRegionSelect');
+  if (newGardenReg) newGardenReg.innerHTML = regionOpts;
+  const bulkReg = document.getElementById('bulkRegionSelect');
+  if (bulkReg) bulkReg.innerHTML = regionOpts;
+  const newMgrReg = document.getElementById('newManagerRegionSelect');
+  if (newMgrReg) {
+    newMgrReg.innerHTML = regionOpts + `<option value="ALL">ארצי (כל האזורים)</option>`;
+  }
+
+  const regBox = document.getElementById('regionsManageList');
+  regBox.innerHTML = regions.map((r, idx) => {
+    const gCount = gardensList.filter(g => g.region === r).length;
+    const mgrNames = areaManagersList.filter(m => m.region === r || m.region === 'ALL').map(m => m.name).join(', ') || 'ללא מנהל משויך';
+    return `
+      <div class="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+        <div class="flex items-center gap-1.5">
+          <input id="regionEditInput-${idx}" value="${escapeAttr(r)}" class="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-900" />
+          <button type="button" onclick="renameRegionItem(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
+          ${regions.length > 1 ? `<button type="button" onclick="removeRegionItem(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>` : ''}
+        </div>
+        <div class="text-[11px] text-slate-500 flex justify-between px-1">
+          <span>🏫 ${gCount} גנים</span>
+          <span>👔 מנהל: ${escapeHtml(mgrNames)}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const mgrBox = document.getElementById('managersManageList');
+  if (!areaManagersList.length) {
+    mgrBox.innerHTML = '<div class="text-xs text-slate-500 text-center py-2">לא הוגדרו מנהלי אזור עדיין</div>';
+  } else {
+    mgrBox.innerHTML = areaManagersList.map((m, idx) => `
+      <div class="flex flex-wrap items-center gap-1.5 bg-white p-2 rounded-xl border border-slate-200">
+        <input id="mgrNameEdit-${idx}" value="${escapeAttr(m.name)}" class="flex-1 min-w-[110px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
+        <select id="mgrRegEdit-${idx}" class="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-800">
+          ${regions.map(r => `<option value="${escapeAttr(r)}" ${m.region === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+          <option value="ALL" ${m.region === 'ALL' ? 'selected' : ''}>ארצי (כל האזורים)</option>
+        </select>
+        <button type="button" onclick="updateAreaManager(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
+        <button type="button" onclick="removeAreaManager(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>
+      </div>
+    `).join('');
+  }
+
+  const staffBox = document.getElementById('staffManageList');
+  staffBox.innerHTML = staffList.map((name, idx) => `
+    <div class="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200">
+      <input id="staffEditInput-${idx}" value="${escapeAttr(name)}" class="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
+      <button type="button" onclick="renameStaffMember(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
+      ${staffList.length > 1 ? `<button type="button" onclick="removeStaffMember(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>` : ''}
+    </div>
+  `).join('');
+
+  document.getElementById('gardensCountBadge').textContent = gardensList.length;
+  const searchQ = (document.getElementById('dirGardenSearch')?.value || '').trim().toLowerCase();
+  const filteredGardens = searchQ
+    ? gardensList.filter(g =>
+        g.name.toLowerCase().includes(searchQ) ||
+        g.town.toLowerCase().includes(searchQ) ||
+        g.region.toLowerCase().includes(searchQ) ||
+        g.address.toLowerCase().includes(searchQ)
+      )
+    : gardensList;
+
+  const gardensBox = document.getElementById('gardensManageList');
+  if (!filteredGardens.length) {
+    gardensBox.innerHTML = '<div class="text-xs text-slate-500 text-center py-3">לא נמצאו גנים להצגה</div>';
+    return;
+  }
+
+  gardensBox.innerHTML = filteredGardens.map(g => {
+    const hasAddr = Boolean(g.address || (typeof g.lat === 'number' && typeof g.lng === 'number'));
+    return `
+      <div class="bg-white p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold bg-teal-50 text-teal-800 px-1.5 py-0.5 rounded">${escapeHtml(g.region)}</span>
+            <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(gardenDisplayTitle(g))}</span>
+          </div>
+          <div class="text-[11px] mt-0.5 ${hasAddr ? 'text-sky-700 font-semibold' : 'text-amber-600 font-medium'}">
+            ${hasAddr ? ('📌 ' + escapeHtml(g.address || `${g.lat.toFixed(4)}, ${g.lng.toFixed(4)}`)) : '⚠️ טרם הוגדרה כתובת לניווט'}
+          </div>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" onclick="sendGardenDirectWhatsAppById('${escapeAttr(g.id)}')" title="שלח קישור דיווח ישיר לגן בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-bold px-2 py-1 rounded-lg">💬</button>
+          <button type="button" onclick="openAddressModal('${escapeAttr(g.id)}')" class="bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-[11px] font-bold px-2 py-1 rounded-lg">✏️ עריכה</button>
+          <button type="button" onclick="openAddressModal('${escapeAttr(g.id)}')" class="bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-bold px-2 py-1 rounded-lg">📍 כתובת</button>
+          <button type="button" onclick="removeGardenById('${escapeAttr(g.id)}')" class="text-rose-600 hover:bg-rose-50 text-xs font-extrabold px-2 py-1 rounded-md">✕</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function addRegionItem() {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('נוסף אזור חדש');
+  const inp = document.getElementById('newRegionNameInput');
+  const val = inp.value.trim();
+  if (!val) return;
+  if (!regionsList.includes(val)) {
+    regionsList.push(val);
+    renderDirectoryLists();
+    await persistDirectoryState(snap, `נוסף אזור: ${val}`);
+  }
+  inp.value = '';
+}
+
+async function renameRegionItem(idx) {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('שונה שם אזור');
+  const inp = document.getElementById('regionEditInput-' + idx);
+  const newName = inp.value.trim();
+  const oldName = regionsList[idx];
+  if (!newName || newName === oldName || regionsList.includes(newName)) return;
+
+  regionsList[idx] = newName;
+  gardensList = gardensList.map(g => g.region === oldName ? { ...g, region: newName } : g);
+  areaManagersList = areaManagersList.map(m => m.region === oldName ? { ...m, region: newName } : m);
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `שונה שם אזור ל-${newName}`);
+}
+
+async function removeRegionItem(idx) {
+  if (!isManagerMode() || regionsList.length <= 1) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('נמחק אזור');
+  const removed = regionsList[idx];
+  regionsList.splice(idx, 1);
+  const fallback = regionsList[0];
+  gardensList = gardensList.map(g => g.region === removed ? { ...g, region: fallback } : g);
+  areaManagersList = areaManagersList.map(m => m.region === removed ? { ...m, region: fallback } : m);
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `נמחק אזור: ${removed}`);
+}
+
+async function addAreaManager() {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('נוסף מנהל אזור');
+  const nameInp = document.getElementById('newManagerNameInput');
+  const regSel = document.getElementById('newManagerRegionSelect');
+  const name = nameInp.value.trim();
+  if (!name) return;
+  areaManagersList.push({
+    id: makeId('am'),
+    name,
+    region: regSel.value || regionsList[0] || 'השומרון'
+  });
+  nameInp.value = '';
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `נוסף מנהל אזור: ${name}`);
+}
+
+async function updateAreaManager(idx) {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('עודכן מנהל אזור');
+  const nameInp = document.getElementById('mgrNameEdit-' + idx);
+  const regSel = document.getElementById('mgrRegEdit-' + idx);
+  const name = nameInp.value.trim();
+  if (!name) return;
+  areaManagersList[idx] = {
+    ...areaManagersList[idx],
+    name,
+    region: regSel.value
+  };
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `עודכן מנהל אזור: ${name}`);
+}
+
+async function removeAreaManager(idx) {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('הוסר מנהל אזור');
+  const removed = areaManagersList[idx];
+  areaManagersList.splice(idx, 1);
+  if (removed && selectedManagerView === removed.id) selectedManagerView = 'ALL';
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `הוסר מנהל אזור: ${removed ? removed.name : ''}`);
+}
+
+async function addStaffMember() {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('נוסף איש שטח');
+  const inp = document.getElementById('newStaffNameInput');
+  const val = inp.value.trim();
+  if (!val) return;
+  if (!staffList.includes(val)) {
+    staffList.push(val);
+    renderDirectoryLists();
+    await persistDirectoryState(snap, `נוסף איש שטח: ${val}`);
+  }
+  inp.value = '';
+}
+
+async function renameStaffMember(idx) {
+  if (!isManagerMode()) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('עודכן איש שטח');
+  const inp = document.getElementById('staffEditInput-' + idx);
+  const newName = inp.value.trim();
+  const oldName = staffList[idx];
+  if (!newName || newName === oldName || staffList.includes(newName)) return;
+
+  staffList[idx] = newName;
+  if (selectedTechView === oldName) selectedTechView = newName;
+  tickets = tickets.map(t => t.assigned_to === oldName ? { ...t, assigned_to: newName } : t);
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `עודכן איש שטח: ${newName}`);
+  await sb.from('tickets').update({ assigned_to: newName }).eq('assigned_to', oldName);
+}
+
+async function removeStaffMember(idx) {
+  if (!isManagerMode() || staffList.length <= 1) return;
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot('הוסר איש שטח');
+  const removed = staffList[idx];
+  staffList.splice(idx, 1);
+  if (selectedTechView === removed) selectedTechView = 'ALL';
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `הוסר איש שטח: ${removed}`);
+}
+
+function toggleBulkPaste() {
+  document.getElementById('bulkPasteBox').classList.toggle('hidden');
+}
+
+async function applyBulkGardens(replaceAll) {
+  if (!isManagerMode()) return;
+  const raw = document.getElementById('bulkGardensTextarea').value;
+  const selectedRegion = document.getElementById('bulkRegionSelect').value || regionsList[0] || 'השומרון';
+  const lines = raw.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  if (!lines.length) return;
+
+  if (replaceAll && gardensList.length > 0) {
+    const ok = confirm(`⚠️ אזהרה: פעולת "החלף רשימה" תמחק את כל ${gardensList.length} הגנים הקיימים ותחליף אותם ב-${lines.length} גנים חדשים.\n\nהאם להמשיך? (תהיה לך אפשרות לבטל תוך 5 שניות)`);
+    if (!ok) return;
+  }
+
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot(replaceAll ? `הוחלפה רשימת הגנים (${lines.length} גנים)` : `נוספו ${lines.length} גנים לרשימה`);
+
+  const parsedNew = lines.map((line, i) => {
+    const [leftPart, addrPart] = line.split('|').map(s => (s || '').trim());
+    const town = extractTownFromGardenLabel(leftPart) || 'כללי';
+    return {
+      id: makeId('g' + i),
+      name: leftPart,
+      town,
+      region: selectedRegion,
+      address: addrPart || '',
+      lat: null,
+      lng: null
+    };
+  });
+
+  if (replaceAll) {
+    gardensList = parsedNew;
+  } else {
+    gardensList = [...parsedNew, ...gardensList];
+  }
+
+  document.getElementById('bulkGardensTextarea').value = '';
+  document.getElementById('bulkPasteBox').classList.add('hidden');
+  renderDirectoryLists();
+  await persistDirectoryState(snap, replaceAll ? `הוחלפה רשימת הגנים (${parsedNew.length} גנים)` : `נוספו ${parsedNew.length} גנים`);
+}
+
+async function clearAllGardens() {
+  if (!isManagerMode()) return;
+  if (!gardensList.length) return;
+
+  const ok = confirm(`⚠️ אזהרה חמורה: פעולה זו תמחק את כל ${gardensList.length} הגנים מהרשימה!\n\nהאם אתה בטוח שברצונך לנקות הכל? (תהיה לך אפשרות של 5 שניות להתחרט)`);
+  if (!ok) return;
+
+  await flushPreviousUndoIfPending();
+  const prevCount = gardensList.length;
+  const snap = cloneStateSnapshot(`נמחקו ${prevCount} גנים`);
+  gardensList = [];
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `נמחקו ${prevCount} גנים מהרשימה`);
+}
+
+async function addGardenItem() {
+  if (!isManagerMode()) return;
+  const nameInp = document.getElementById('newGardenNameInput');
+  const townInp = document.getElementById('newGardenTownInput');
+  const regSel = document.getElementById('newGardenRegionSelect');
+  const addrInp = document.getElementById('newGardenAddressInput');
+
+  const rawName = nameInp.value.trim();
+  if (!rawName) return;
+
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot(`נוסף גן: ${rawName}`);
+
+  const town = townInp.value.trim() || extractTownFromGardenLabel(rawName) || 'כללי';
+  const region = regSel.value || inferRegionFromTown(town);
+  const address = addrInp.value.trim();
+
+  gardensList.unshift({
+    id: makeId('g'),
+    name: rawName,
+    town,
+    region,
+    address,
+    lat: null,
+    lng: null
+  });
+
+  nameInp.value = '';
+  townInp.value = '';
+  addrInp.value = '';
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `נוסף גן: ${rawName}`);
+}
+
+async function removeGardenById(id) {
+  if (!isManagerMode()) return;
+  const target = gardensList.find(g => g.id === id);
+  if (!target) return;
+
+  await flushPreviousUndoIfPending();
+  const label = gardenDisplayTitle(target);
+  const snap = cloneStateSnapshot(`נמחק גן: ${label}`);
+  gardensList = gardensList.filter(g => g.id !== id);
+  renderDirectoryLists();
+  await persistDirectoryState(snap, `נמחק גן: ${label}`);
+}
+
+// ==================== GARDEN NAME, ADDRESS & GPS EDITOR (REQUIRES MANAGER EDIT MODE) ====================
+function openAddressModal(gardenId, fallbackKindergarten = '', fallbackTown = '') {
+  if (!isManagerMode()) {
+    openPinUnlockModal(() => openAddressModal(gardenId, fallbackKindergarten, fallbackTown), 'manager', true);
+    return;
+  }
+
+  let g = gardensList.find(x => x.id === gardenId);
+  if (!g && fallbackKindergarten) {
+    g = findGardenRecord(fallbackKindergarten, fallbackTown);
+    if (!g) {
+      g = {
+        id: makeId('g'),
+        name: fallbackKindergarten,
+        town: fallbackTown || extractTownFromGardenLabel(fallbackKindergarten) || 'כללי',
+        region: inferRegionFromTown(fallbackTown),
+        address: '',
+        lat: null,
+        lng: null
+      };
+      gardensList.unshift(g);
+    }
+  }
+  if (!g) return;
+
+  activeAddressGardenId = g.id;
+  draftGardenLat = g.lat;
+  draftGardenLng = g.lng;
+
+  const regions = getAllRegions();
+  const regSel = document.getElementById('amRegionSelect');
+  regSel.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+  regSel.value = g.region || regions[0];
+
+  document.getElementById('amGardenName').textContent = gardenDisplayTitle(g);
+  document.getElementById('amNameInput').value = g.name || '';
+  document.getElementById('amTownInput').value = g.town || '';
+  document.getElementById('amAddressInput').value = g.address || '';
+  updateAddressGpsUi();
+  checkGardenMergePreview();
+  document.getElementById('addressModal').classList.remove('hidden');
+}
+
+function checkGardenMergePreview() {
+  const nameVal = document.getElementById('amNameInput').value.trim();
+  const townVal = document.getElementById('amTownInput').value.trim();
+  const noticeBox = document.getElementById('amMergeNotice');
+  const detailsEl = document.getElementById('amMergeDetails');
+  const saveBtn = document.getElementById('amSaveBtn');
+
+  const matches = findMatchingGardensForMerge(activeAddressGardenId, nameVal, townVal);
+  if (matches.length > 0) {
+    const target = matches[0];
+    const targetAddr = target.address
+      ? ` (כולל הכתובת "${target.address}")`
+      : (typeof target.lat === 'number' ? ' (כולל מיקום ה-GPS השמור)' : '');
+    detailsEl.textContent = `בשמירה, הגן הנוכחי יאוחד לתוך "${gardenDisplayTitle(target)}"${targetAddr} וכל הקריאות של שניהם יסונכרנו יחד.`;
+    noticeBox.classList.remove('hidden');
+    saveBtn.textContent = '🔄 שמור ואחד גנים';
+    saveBtn.className = 'flex-1 bg-indigo-700 hover:bg-indigo-800 text-white font-bold py-3 rounded-xl shadow transition';
+  } else {
+    noticeBox.classList.add('hidden');
+    saveBtn.textContent = 'שמור פרטי גן';
+    saveBtn.className = 'flex-1 bg-teal-700 hover:bg-teal-800 text-white font-bold py-3 rounded-xl shadow transition';
+  }
+}
+
+function updateAddressGpsUi() {
+  const statusEl = document.getElementById('amGpsStatus');
+  const clearBtn = document.getElementById('amClearGpsBtn');
+  if (typeof draftGardenLat === 'number' && typeof draftGardenLng === 'number') {
+    statusEl.textContent = `✅ ${draftGardenLat.toFixed(5)}, ${draftGardenLng.toFixed(5)}`;
+    clearBtn.classList.remove('hidden');
+  } else {
+    statusEl.textContent = 'לא נשמרו נ.צ.';
+    clearBtn.classList.add('hidden');
+  }
+}
+
+function captureCurrentGpsForGarden() {
+  const btn = document.getElementById('amGpsBtn');
+  if (!navigator.geolocation) {
+    document.getElementById('amGpsStatus').textContent = 'הדפדפן לא תומך ב-GPS';
+    return;
+  }
+  btn.textContent = '⏳ מאתר מיקום GPS...';
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      draftGardenLat = pos.coords.latitude;
+      draftGardenLng = pos.coords.longitude;
+      btn.textContent = '📍 דקור מיקום GPS נוכחי';
+      updateAddressGpsUi();
+    },
+    err => {
+      btn.textContent = '📍 דקור מיקום GPS נוכחי';
+      document.getElementById('amGpsStatus').textContent = 'שגיאת GPS: אשר גישה למיקום';
+    },
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
+}
+
+function clearGardenGps() {
+  draftGardenLat = null;
+  draftGardenLng = null;
+  updateAddressGpsUi();
+}
+
+function closeAddressModal() {
+  document.getElementById('addressModal').classList.add('hidden');
+  activeAddressGardenId = null;
+  flushPendingSyncIfIdle();
+}
+
+async function saveAddressModal() {
+  if (!isManagerMode()) return;
+  const idx = gardensList.findIndex(g => g.id === activeAddressGardenId);
+  if (idx < 0) return;
+  await flushPreviousUndoIfPending();
+  const addrUndoSnap = cloneStateSnapshot('עודכנו פרטי גן');
+
+  const oldGarden = { ...gardensList[idx] };
+  const rawNewName = document.getElementById('amNameInput').value.trim() || oldGarden.name;
+  const newTown = document.getElementById('amTownInput').value.trim() || oldGarden.town;
+  const newRegion = document.getElementById('amRegionSelect').value;
+  const newAddress = document.getElementById('amAddressInput').value.trim();
+
+  const duplicates = findMatchingGardensForMerge(oldGarden.id, rawNewName, newTown);
+  const affectedGardenIds = new Set([oldGarden.id, ...duplicates.map(d => d.id)]);
+  const affectedLabels = new Set([
+    oldGarden.name,
+    gardenDisplayTitle(oldGarden),
+    ...duplicates.flatMap(d => [d.name, gardenDisplayTitle(d)])
+  ]);
+
+  const ticketIndicesToUpdate = [];
+  tickets.forEach((t, tIdx) => {
+    const ctx = resolveTicketContext(t);
+    if (ctx.garden && affectedGardenIds.has(ctx.garden.id)) {
+      ticketIndicesToUpdate.push(tIdx);
+      return;
+    }
+    const tKind = String(t.kindergarten || '').trim();
+    const tTown = String(t.town || ctx.town || '').trim();
+    if (affectedLabels.has(tKind) && (!tTown || tTown === oldGarden.town || duplicates.some(d => d.town === tTown))) {
+      ticketIndicesToUpdate.push(tIdx);
+    }
+  });
+
+  let finalSavedGarden;
+
+  if (duplicates.length > 0) {
+    const primaryTarget = duplicates[0];
+    const duplicateIdsToRemove = new Set([oldGarden.id, ...duplicates.slice(1).map(d => d.id)]);
+
+    const preferredName = (rawNewName === gardenDisplayTitle(primaryTarget) && primaryTarget.name)
+      ? primaryTarget.name
+      : stripTownSuffix(rawNewName, newTown) || rawNewName;
+
+    const mergedAddress = newAddress || primaryTarget.address || oldGarden.address || '';
+    const mergedLat = (typeof draftGardenLat === 'number')
+      ? draftGardenLat
+      : (typeof primaryTarget.lat === 'number' ? primaryTarget.lat : oldGarden.lat);
+    const mergedLng = (typeof draftGardenLng === 'number')
+      ? draftGardenLng
+      : (typeof primaryTarget.lng === 'number' ? primaryTarget.lng : oldGarden.lng);
+
+    finalSavedGarden = {
+      ...primaryTarget,
+      name: preferredName,
+      town: newTown || primaryTarget.town,
+      region: newRegion || primaryTarget.region,
+      address: mergedAddress,
+      lat: mergedLat,
+      lng: mergedLng
+    };
+
+    gardensList = gardensList
+      .filter(g => !duplicateIdsToRemove.has(g.id))
+      .map(g => g.id === primaryTarget.id ? finalSavedGarden : g);
+  } else {
+    finalSavedGarden = {
+      ...oldGarden,
+      name: rawNewName,
+      region: newRegion,
+      town: newTown,
+      address: newAddress,
+      lat: draftGardenLat,
+      lng: draftGardenLng
+    };
+    gardensList[idx] = finalSavedGarden;
+  }
+
+  const unifiedKindergartenTitle = gardenDisplayTitle(finalSavedGarden);
+  const unifiedTown = finalSavedGarden.town;
+
+  ticketIndicesToUpdate.forEach(tIdx => {
+    const t = tickets[tIdx];
+    if (t.kindergarten !== unifiedKindergartenTitle || t.town !== unifiedTown) {
+      const updatedTicket = {
+        ...t,
+        kindergarten: unifiedKindergartenTitle,
+        town: unifiedTown
+      };
+      tickets[tIdx] = updatedTicket;
+
+      const dbPayload = {
+        id: updatedTicket.id,
+        town: updatedTicket.town,
+        kindergarten: updatedTicket.kindergarten,
+        category: updatedTicket.category,
+        title: updatedTicket.title,
+        description: updatedTicket.description || '',
+        priority: updatedTicket.priority,
+        status: updatedTicket.status,
+        assigned_to: updatedTicket.assigned_to,
+        materials: updatedTicket.materials || [],
+        photo_before: updatedTicket.photo_before || '',
+        photo_after: updatedTicket.photo_after || '',
+        notes: updatedTicket.notes || ''
+      };
+      enqueueOfflineOp({ type: 'upsert_ticket', key: updatedTicket.id, payload: dbPayload });
+    }
+  });
+
+  closeAddressModal();
+
+  const dirModal = document.getElementById('directoryModal');
+  if (dirModal && !dirModal.classList.contains('hidden')) {
+    renderDirectoryLists();
+  }
+
+  await persistDirectoryState(addrUndoSnap, `עודכן גן: ${unifiedKindergartenTitle}`);
+
+  if (activeWorkTicketId) {
+    const nav = buildNavigationInfo(finalSavedGarden, unifiedKindergartenTitle, unifiedTown);
+    document.getElementById('wmGarden').textContent = unifiedKindergartenTitle;
+    document.getElementById('wmAddressText').textContent = nav.label;
+    document.getElementById('wmWazeLink').href = nav.wazeUrl;
+    document.getElementById('wmRegionBadge').textContent = finalSavedGarden.region;
+  }
+}
+
+function openAddressEditorForActiveTicket() {
+  const t = tickets.find(x => x.id === activeWorkTicketId);
+  if (!t) return;
+  const ctx = resolveTicketContext(t);
+  openAddressModal(ctx.garden ? ctx.garden.id : '', t.kindergarten, ctx.town);
+}
+
+// ==================== SQL MODAL ====================
+function openSqlModal() {
+  document.getElementById('sqlModal').classList.remove('hidden');
+}
+
+function closeSqlModal() {
+  document.getElementById('sqlModal').classList.add('hidden');
+  flushPendingSyncIfIdle();
+}
+
+function copySqlCommand() {
+  const code = document.getElementById('sqlSetupCode').textContent;
+  navigator.clipboard.writeText(code).then(() => {
+    const btn = document.getElementById('copySqlBtn');
+    btn.textContent = '✅ הועתק! הדבק ב-SQL Editor ב-Supabase';
+    setTimeout(() => { btn.textContent = '📋 העתק פקודת SQL'; }, 3000);
+  });
+}
+
