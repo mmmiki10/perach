@@ -11,13 +11,19 @@ const STORAGE_KEY_OUTBOX = 'perach_shomron_outbox_v4';
 
 const STORAGE_KEY_MANAGER_PIN = 'perach_shomron_manager_pin_v5';
 const STORAGE_KEY_TEACHER_PIN = 'perach_shomron_teacher_pin_v5';
+const STORAGE_KEY_TECH_PIN = 'perach_shomron_tech_pin_v5';
 const SESSION_EDIT_MODE_KEY = 'perach_shomron_edit_mode_v5';
+const SESSION_AUTH_KEY = 'perach_shomron_authenticated_v5';
 
 const DEFAULT_MANAGER_PIN = '1234';
 const DEFAULT_TEACHER_PIN = '1234';
+const DEFAULT_TECH_PIN = '1234';
 
 let currentManagerPin = DEFAULT_MANAGER_PIN;
 let currentTeacherPin = DEFAULT_TEACHER_PIN;
+let currentTechPin = DEFAULT_TECH_PIN;
+let isAuthenticatedSession = false;
+let selectedGateRole = 'tech';
 // 'view' | 'teacher' | 'manager'
 let editMode = 'view';
 let selectedUnlockTarget = 'manager';
@@ -306,13 +312,124 @@ async function restoreLastSavedBackup() {
   startUndoWindow(beforeRestoreSnap, `שוחזרו ${gCount} גנים מהגיבוי`);
 }
 
-// ==================== 2-MODE EDIT & PIN SECURITY ====================
+// ==================== 3-ROLE AUTH GATE & PIN SECURITY ====================
 function isManagerMode() {
-  return editMode === 'manager';
+  return isAuthenticatedSession && editMode === 'manager';
 }
 
 function canOpenTickets() {
-  return editMode === 'manager' || editMode === 'teacher';
+  return isAuthenticatedSession && (editMode === 'manager' || editMode === 'teacher');
+}
+
+function applyGateVisibility() {
+  const gateEl = document.getElementById('loginGateScreen');
+  const shellEl = document.getElementById('lockedAppShell');
+  if (gateEl) gateEl.classList.toggle('hidden', isAuthenticatedSession);
+  if (shellEl) shellEl.classList.toggle('hidden', !isAuthenticatedSession);
+}
+
+function selectGateRole(role) {
+  selectedGateRole = role;
+  const roles = ['tech', 'building', 'manager'];
+  const activeClasses = {
+    tech: 'py-2 px-1.5 rounded-xl transition flex flex-col items-center justify-center gap-0.5 bg-teal-700 text-white shadow-sm',
+    building: 'py-2 px-1.5 rounded-xl transition flex flex-col items-center justify-center gap-0.5 bg-sky-700 text-white shadow-sm',
+    manager: 'py-2 px-1.5 rounded-xl transition flex flex-col items-center justify-center gap-0.5 bg-amber-500 text-slate-950 shadow-sm'
+  };
+  const inactiveClass = 'py-2 px-1.5 rounded-xl transition flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:bg-white/70';
+
+  roles.forEach(r => {
+    const btn = document.getElementById('gateRole-' + r);
+    if (btn) btn.className = (r === role) ? activeClasses[r] : inactiveClass;
+  });
+
+  const hint = document.getElementById('gateRoleHint');
+  if (hint) {
+    if (role === 'manager') {
+      hint.textContent = 'מנהל אזור: גישה מלאה לניהול אזורים, גנים, צוות, דוחות ושינוי קודים';
+    } else if (role === 'building') {
+      hint.textContent = 'אחראית מבנה: פתיחת קריאות תחזוקה חדשות למבנה ולגן';
+    } else {
+      hint.textContent = 'איש שטח: צפייה בקריאות, עדכון סטטוס וסימון קריאות שטופלו';
+    }
+  }
+
+  const err = document.getElementById('gatePinError');
+  if (err) err.classList.add('hidden');
+  const inp = document.getElementById('gatePinInput');
+  if (inp) inp.focus();
+}
+
+function evaluateRolePin(entered, preferredRole = 'tech') {
+  if (!entered) return null;
+
+  const allSame = (currentManagerPin === currentTeacherPin) && (currentTeacherPin === currentTechPin);
+  if (allSame) {
+    if (entered === currentManagerPin) {
+      if (preferredRole === 'manager') return { ok: true, mode: 'manager', role: 'manager' };
+      if (preferredRole === 'building') return { ok: true, mode: 'teacher', role: 'building' };
+      return { ok: true, mode: 'view', role: 'tech' };
+    }
+    return null;
+  }
+
+  if (entered === currentManagerPin) {
+    return { ok: true, mode: 'manager', role: 'manager' };
+  }
+  if (entered === currentTeacherPin) {
+    return { ok: true, mode: 'teacher', role: 'building' };
+  }
+  if (entered === currentTechPin) {
+    return { ok: true, mode: 'view', role: 'tech' };
+  }
+  return null;
+}
+
+function onGatePinTyping() {
+  const inp = document.getElementById('gatePinInput');
+  const err = document.getElementById('gatePinError');
+  if (err) err.classList.add('hidden');
+  if (!inp) return;
+  const entered = inp.value.trim();
+  const res = evaluateRolePin(entered, selectedGateRole);
+  if (res && res.ok) {
+    completeGateLogin(res.mode);
+  }
+}
+
+function submitGateLogin(e) {
+  e.preventDefault();
+  const inp = document.getElementById('gatePinInput');
+  const err = document.getElementById('gatePinError');
+  const entered = (inp ? inp.value : '').trim();
+  const res = evaluateRolePin(entered, selectedGateRole);
+  if (res && res.ok) {
+    completeGateLogin(res.mode);
+  } else {
+    if (err) err.classList.remove('hidden');
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+  }
+}
+
+function completeGateLogin(targetMode) {
+  isAuthenticatedSession = true;
+  editMode = targetMode;
+  try {
+    sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+    sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
+  } catch (e) {}
+
+  const err = document.getElementById('gatePinError');
+  if (err) err.classList.add('hidden');
+  const inp = document.getElementById('gatePinInput');
+  if (inp) inp.value = '';
+
+  applyGateVisibility();
+  updateEditModeUi();
+  renderAll();
 }
 
 function initEditModeState() {
@@ -325,13 +442,26 @@ function initEditModeState() {
     if (savedTchPin && String(savedTchPin).trim().length >= 4) {
       currentTeacherPin = String(savedTchPin).trim();
     }
+    const savedTechPin = localStorage.getItem(STORAGE_KEY_TECH_PIN);
+    if (savedTechPin && String(savedTechPin).trim().length >= 4) {
+      currentTechPin = String(savedTechPin).trim();
+    }
+
+    const savedAuth = sessionStorage.getItem(SESSION_AUTH_KEY) === '1';
     const savedMode = sessionStorage.getItem(SESSION_EDIT_MODE_KEY);
-    if (savedMode === 'manager' || savedMode === 'teacher') {
+    if (savedAuth && (savedMode === 'manager' || savedMode === 'teacher' || savedMode === 'view')) {
+      isAuthenticatedSession = true;
       editMode = savedMode;
     } else {
+      isAuthenticatedSession = false;
       editMode = 'view';
     }
-  } catch (e) {}
+  } catch (e) {
+    isAuthenticatedSession = false;
+    editMode = 'view';
+  }
+
+  applyGateVisibility();
   updateEditModeUi();
 }
 
@@ -370,6 +500,11 @@ function updateEditModeUi() {
 
   if (!btn || !icon || !label || !activeBanner) return;
 
+  if (!isAuthenticatedSession) {
+    activeBanner.classList.add('hidden');
+    return;
+  }
+
   if (editMode === 'manager') {
     btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-200 text-xs font-extrabold active:scale-95 transition shadow-sm';
     icon.textContent = '🔓';
@@ -377,10 +512,10 @@ function updateEditModeUi() {
     activeBanner.classList.remove('hidden');
     bannerCard.className = 'bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
     bannerIcon.textContent = '🔓';
-    bannerText.textContent = 'מצב עריכה למנהלי אזור פעיל — גישה מלאה לכל האפליקציה';
+    bannerText.textContent = 'מחובר כמנהל אזור — גישה מלאה לכל הנתונים, ההגדרות ושינוי קודים';
     elevateBtn.classList.add('hidden');
     changePinBtn.classList.remove('hidden');
-    if (lockBtn) lockBtn.textContent = '🔒 נעל עריכה';
+    if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
     if (shoppingBtn) shoppingBtn.classList.remove('hidden');
     if (syncBadge) syncBadge.classList.remove('hidden');
@@ -394,7 +529,6 @@ function updateEditModeUi() {
     if (tabLeadLabel) tabLeadLabel.textContent = 'מנהל אזור';
     if (teacherView) teacherView.classList.add('hidden');
 
-    // Show Manager-only controls inside views
     document.getElementById('techProgressStats')?.classList.remove('hidden');
     document.getElementById('techProgressBarWrap')?.classList.remove('hidden');
     document.getElementById('tf-done')?.classList.remove('hidden');
@@ -419,16 +553,15 @@ function updateEditModeUi() {
   } else if (editMode === 'teacher') {
     btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-300 hover:bg-sky-200 text-slate-950 border border-sky-100 text-xs font-extrabold active:scale-95 transition shadow-sm';
     icon.textContent = '🏫';
-    label.textContent = 'גננת/מטפלת';
+    label.textContent = 'אחראית מבנה';
     activeBanner.classList.remove('hidden');
     bannerCard.className = 'bg-sky-50 border border-sky-300 text-sky-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
     bannerIcon.textContent = '🏫';
-    bannerText.textContent = 'גננת/מטפלת — פתיחת קריאות תחזוקה חדשות בלבד';
+    bannerText.textContent = 'מחוברת כאחראית מבנה — פתיחת קריאות תחזוקה חדשות בלבד';
     elevateBtn.classList.add('hidden');
     changePinBtn.classList.add('hidden');
-    if (lockBtn) lockBtn.textContent = '🔒 יציאה';
+    if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
-    // Hide all app settings, admin tabs, shopping & SQL tools
     if (shoppingBtn) shoppingBtn.classList.add('hidden');
     if (syncBadge) syncBadge.classList.add('hidden');
     if (mainNav) mainNav.classList.add('hidden');
@@ -439,11 +572,16 @@ function updateEditModeUi() {
     if (adminView) adminView.classList.add('hidden');
     if (teacherView) teacherView.classList.remove('hidden');
   } else {
-    // VIEW MODE: Only open tickets & ticket-handling options
     btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-black/40 border border-white/20 text-white text-xs font-extrabold active:scale-95 transition';
-    icon.textContent = '🔒';
+    icon.textContent = '🛠️';
     label.textContent = 'איש שטח';
-    activeBanner.classList.add('hidden');
+    activeBanner.classList.remove('hidden');
+    bannerCard.className = 'bg-slate-100 border border-slate-300 text-slate-900 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
+    bannerIcon.textContent = '🛠️';
+    bannerText.textContent = 'מחובר כאיש שטח — צפייה בקריאות ועדכון סטטוס';
+    elevateBtn.classList.remove('hidden');
+    changePinBtn.classList.add('hidden');
+    if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
     if (shoppingBtn) shoppingBtn.classList.remove('hidden');
     if (syncBadge) syncBadge.classList.remove('hidden');
@@ -458,7 +596,6 @@ function updateEditModeUi() {
     if (tabLeadLabel) tabLeadLabel.textContent = 'לפי אזור ויישוב';
     if (teacherView) teacherView.classList.add('hidden');
 
-    // Hide non-handling / empty-garden UI elements (keep closed & all status filters available)
     document.getElementById('techProgressStats')?.classList.add('hidden');
     document.getElementById('techProgressBarWrap')?.classList.add('hidden');
     document.getElementById('tf-done')?.classList.remove('hidden');
@@ -487,14 +624,13 @@ function updateEditModeUi() {
 }
 
 function handleEditModeHeaderClick() {
-  if (editMode !== 'view') {
-    lockEditMode();
-  } else {
-    openPinUnlockModal(null, 'manager', false);
+  if (!isAuthenticatedSession) {
+    applyGateVisibility();
+    return;
   }
+  openPinUnlockModal(null, editMode === 'manager' ? 'manager' : (editMode === 'teacher' ? 'teacher' : 'tech'), false);
 }
 
-// Requires full Area Manager mode
 function requireManagerEditMode(actionFn) {
   if (editMode === 'manager') {
     if (typeof actionFn === 'function') actionFn();
@@ -504,7 +640,6 @@ function requireManagerEditMode(actionFn) {
   return false;
 }
 
-// Allows either Kindergarten Teacher mode or Area Manager mode
 function requireTicketOpenMode(actionFn) {
   if (canOpenTickets()) {
     if (typeof actionFn === 'function') actionFn();
@@ -517,24 +652,42 @@ function requireTicketOpenMode(actionFn) {
 function selectUnlockTarget(target) {
   if (unlockTargetLocked && target !== selectedUnlockTarget) return;
   selectedUnlockTarget = target;
+  const techTab = document.getElementById('unlockTab-tech');
   const mgrTab = document.getElementById('unlockTab-manager');
   const tchTab = document.getElementById('unlockTab-teacher');
   const infoBox = document.getElementById('pinUnlockRoleInfo');
   const err = document.getElementById('pinUnlockError');
   if (err) err.classList.add('hidden');
 
+  if (techTab) {
+    techTab.className = (target === 'tech')
+      ? 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-teal-700 text-white shadow-sm'
+      : (unlockTargetLocked ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed' : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70');
+  }
+
   if (target === 'manager') {
-    mgrTab.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm';
+    mgrTab.className = 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm';
     tchTab.className = unlockTargetLocked
-      ? 'py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
-      : 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+      ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
     infoBox.className = 'bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 text-[11px] font-bold text-amber-950 text-center';
-    infoBox.textContent = 'מצב מנהלי אזור: גישה מלאה לעריכת כל הנתונים, הגדרות ושינוי קודים';
-  } else {
-    tchTab.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-sky-700 text-white shadow-sm';
-    mgrTab.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    infoBox.textContent = 'מנהל אזור: גישה מלאה לעריכת כל הנתונים, הגדרות ושינוי קודים';
+  } else if (target === 'teacher') {
+    tchTab.className = 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-sky-700 text-white shadow-sm';
+    mgrTab.className = unlockTargetLocked
+      ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
     infoBox.className = 'bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 text-[11px] font-bold text-sky-950 text-center';
-    infoBox.textContent = 'גננת/מטפלת: מיועד לפתיחת קריאות תחזוקה חדשות בלבד';
+    infoBox.textContent = 'אחראית מבנה: מיועד לפתיחת קריאות תחזוקה חדשות בלבד';
+  } else {
+    mgrTab.className = unlockTargetLocked
+      ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    tchTab.className = unlockTargetLocked
+      ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+    infoBox.className = 'bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 text-[11px] font-bold text-teal-950 text-center';
+    infoBox.textContent = 'איש שטח: צפייה בקריאות ועדכון סטטוס קריאות';
   }
 
   const inp = document.getElementById('pinUnlockInput');
@@ -552,7 +705,7 @@ function openPinUnlockModal(actionFn = null, defaultTarget = 'manager', lockTarg
   if (sub) {
     sub.textContent = lockTarget
       ? 'פעולה זו זמינה למנהלי אזור בלבד'
-      : 'בחר מצב והזן קוד גישה';
+      : 'בחר תפקיד והזן קוד גישה';
   }
   selectUnlockTarget(defaultTarget);
   document.getElementById('pinUnlockModal').classList.remove('hidden');
@@ -569,23 +722,34 @@ function closePinUnlockModal() {
 function evaluateEnteredPin(entered) {
   if (!entered) return null;
 
-  // If both codes are currently identical (e.g., both 1234)
-  if (currentManagerPin === currentTeacherPin) {
+  const allSame = (currentManagerPin === currentTeacherPin) && (currentTeacherPin === currentTechPin);
+  if (allSame) {
     if (entered === currentManagerPin) {
-      return { ok: true, mode: selectedUnlockTarget };
+      if (selectedUnlockTarget === 'manager') return { ok: true, mode: 'manager' };
+      if (selectedUnlockTarget === 'teacher') {
+        if (unlockTargetLocked) return { ok: false, reason: '❌ פעולה זו דורשת קוד מנהל אזור' };
+        return { ok: true, mode: 'teacher' };
+      }
+      if (unlockTargetLocked) return { ok: false, reason: '❌ פעולה זו דורשת קוד מנהל אזור' };
+      return { ok: true, mode: 'view' };
     }
     return null;
   }
 
-  // Codes are distinct
   if (entered === currentManagerPin) {
     return { ok: true, mode: 'manager' };
   }
   if (entered === currentTeacherPin) {
     if (unlockTargetLocked && selectedUnlockTarget === 'manager') {
-      return { ok: false, reason: '❌ קוד זה שייך לגננת/מטפלת — פעולה זו דורשת קוד מנהל אזור' };
+      return { ok: false, reason: '❌ קוד זה שייך לאחראית מבנה — פעולה זו דורשת קוד מנהל אזור' };
     }
     return { ok: true, mode: 'teacher' };
+  }
+  if (entered === currentTechPin) {
+    if (unlockTargetLocked && selectedUnlockTarget === 'manager') {
+      return { ok: false, reason: '❌ קוד זה שייך לאיש שטח — פעולה זו דורשת קוד מנהל אזור' };
+    }
+    return { ok: true, mode: 'view' };
   }
   return null;
 }
@@ -623,14 +787,17 @@ function submitPinUnlock(e) {
 }
 
 function completePinUnlock(targetMode) {
+  isAuthenticatedSession = true;
   editMode = targetMode;
   try {
+    sessionStorage.setItem(SESSION_AUTH_KEY, '1');
     sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
   } catch (e) {}
   const actionToRun = pendingEditAction;
   pendingEditAction = null;
   unlockTargetLocked = false;
   document.getElementById('pinUnlockModal').classList.add('hidden');
+  applyGateVisibility();
   updateEditModeUi();
   renderAll();
   if (typeof actionToRun === 'function') {
@@ -639,25 +806,32 @@ function completePinUnlock(targetMode) {
 }
 
 function lockEditMode() {
+  isAuthenticatedSession = false;
   editMode = 'view';
   pendingEditAction = null;
   unlockTargetLocked = false;
   try {
+    sessionStorage.removeItem(SESSION_AUTH_KEY);
     sessionStorage.removeItem(SESSION_EDIT_MODE_KEY);
   } catch (e) {}
-  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal'].forEach(id => {
+  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
   activeWorkTicketId = null;
   activeAddressGardenId = null;
-  updateEditModeUi();
-  renderAll();
+  applyGateVisibility();
+  const gatePinInp = document.getElementById('gatePinInput');
+  if (gatePinInp) {
+    gatePinInp.value = '';
+    setTimeout(() => gatePinInp.focus(), 60);
+  }
   flushPendingSyncIfIdle();
 }
 
 function selectChangePinTarget(target) {
   changePinTarget = target;
+  const techBtn = document.getElementById('cpTarget-tech');
   const tchBtn = document.getElementById('cpTarget-teacher');
   const mgrBtn = document.getElementById('cpTarget-manager');
   const roleLabel = document.getElementById('cpCurrentRoleLabel');
@@ -665,15 +839,30 @@ function selectChangePinTarget(target) {
   const msg = document.getElementById('cpFeedbackMsg');
   if (msg) msg.classList.add('hidden');
 
-  if (target === 'teacher') {
-    tchBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-sky-700 text-white shadow-sm';
-    mgrBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
-    roleLabel.textContent = 'קוד גננת/מטפלת פעיל כרגע:';
+  if (techBtn) {
+    techBtn.className = (target === 'tech')
+      ? 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-teal-700 text-white shadow-sm'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+  }
+  if (tchBtn) {
+    tchBtn.className = (target === 'teacher')
+      ? 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-sky-700 text-white shadow-sm'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+  }
+  if (mgrBtn) {
+    mgrBtn.className = (target === 'manager')
+      ? 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm'
+      : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
+  }
+
+  if (target === 'tech') {
+    roleLabel.textContent = 'קוד איש שטח פעיל כרגע:';
+    curDisplay.textContent = currentTechPin;
+  } else if (target === 'teacher') {
+    roleLabel.textContent = 'קוד אחראית מבנה פעיל כרגע:';
     curDisplay.textContent = currentTeacherPin;
   } else {
-    mgrBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm';
-    tchBtn.className = 'py-2 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
-    roleLabel.textContent = 'קוד מנהלי אזור פעיל כרגע:';
+    roleLabel.textContent = 'קוד מנהל אזור פעיל כרגע:';
     curDisplay.textContent = currentManagerPin;
   }
 }
@@ -687,7 +876,7 @@ function openChangePinModal() {
   document.getElementById('cpConfirmInput').value = '';
   const msg = document.getElementById('cpFeedbackMsg');
   msg.classList.add('hidden');
-  selectChangePinTarget('teacher');
+  selectChangePinTarget('tech');
   document.getElementById('changePinModal').classList.remove('hidden');
   setTimeout(() => document.getElementById('cpNewInput').focus(), 60);
 }
@@ -718,7 +907,16 @@ async function submitChangePin(e) {
   }
 
   const nowIso = new Date().toISOString();
-  if (changePinTarget === 'teacher') {
+  if (changePinTarget === 'tech') {
+    currentTechPin = next;
+    try { localStorage.setItem(STORAGE_KEY_TECH_PIN, currentTechPin); } catch (err) {}
+    enqueueOfflineOp({
+      type: 'upsert_directory',
+      key: 'tech_pin_code',
+      payload: [{ key: 'tech_pin_code', value: currentTechPin, updated_at: nowIso }]
+    });
+    msg.textContent = '✅ קוד איש שטח עודכן וסונכרן בהצלחה!';
+  } else if (changePinTarget === 'teacher') {
     currentTeacherPin = next;
     try { localStorage.setItem(STORAGE_KEY_TEACHER_PIN, currentTeacherPin); } catch (err) {}
     enqueueOfflineOp({
@@ -726,6 +924,7 @@ async function submitChangePin(e) {
       key: 'teacher_pin_code',
       payload: [{ key: 'teacher_pin_code', value: currentTeacherPin, updated_at: nowIso }]
     });
+    msg.textContent = '✅ קוד אחראית מבנה עודכן וסונכרן בהצלחה!';
   } else {
     currentManagerPin = next;
     try { localStorage.setItem(STORAGE_KEY_MANAGER_PIN, currentManagerPin); } catch (err) {}
@@ -734,15 +933,12 @@ async function submitChangePin(e) {
       key: 'manager_pin_code',
       payload: [{ key: 'manager_pin_code', value: currentManagerPin, updated_at: nowIso }]
     });
+    msg.textContent = '✅ קוד מנהל אזור עודכן וסונכרן בהצלחה!';
   }
 
   document.getElementById('cpCurrentPinDisplay').textContent = next;
   document.getElementById('cpNewInput').value = '';
   document.getElementById('cpConfirmInput').value = '';
-
-  msg.textContent = changePinTarget === 'teacher'
-    ? '✅ קוד גננת/מטפלת עודכן וסונכרן בהצלחה!'
-    : '✅ קוד מנהלי האזור עודכן וסונכרן בהצלחה!';
   msg.className = 'text-center text-xs font-extrabold text-emerald-700';
   msg.classList.remove('hidden');
 
@@ -1189,6 +1385,7 @@ function saveLocalCache() {
   localStorage.setItem(STORAGE_KEY_OUTBOX, JSON.stringify(offlineOutbox));
   localStorage.setItem(STORAGE_KEY_MANAGER_PIN, currentManagerPin);
   localStorage.setItem(STORAGE_KEY_TEACHER_PIN, currentTeacherPin);
+  localStorage.setItem(STORAGE_KEY_TECH_PIN, currentTechPin);
 }
 
 
@@ -1415,6 +1612,7 @@ async function syncFromCloud(seedIfEmpty = false) {
     const staffRow = rows.find(r => r.key === 'staff');
     const mgrPinRow = rows.find(r => r.key === 'manager_pin_code');
     const tchPinRow = rows.find(r => r.key === 'teacher_pin_code');
+    const techPinRow = rows.find(r => r.key === 'tech_pin_code');
 
     const upserts = [];
 
@@ -1452,6 +1650,12 @@ async function syncFromCloud(seedIfEmpty = false) {
       currentTeacherPin = String(tchPinRow.value).trim();
     } else if (seedIfEmpty) {
       upserts.push({ key: 'teacher_pin_code', value: currentTeacherPin, updated_at: new Date().toISOString() });
+    }
+
+    if (techPinRow && techPinRow.value !== null && techPinRow.value !== undefined && String(techPinRow.value).trim().length >= 4) {
+      currentTechPin = String(techPinRow.value).trim();
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'tech_pin_code', value: currentTechPin, updated_at: new Date().toISOString() });
     }
 
     if (upserts.length) {
