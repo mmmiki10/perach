@@ -408,10 +408,10 @@ function updateEditModeUi() {
 
     const leadStSel = document.getElementById('leadStatusFilter');
     if (leadStSel) {
-      const allOpt = leadStSel.querySelector('option[value="ALL"]');
-      if (allOpt) allOpt.textContent = 'הכל';
       const doneOpt = leadStSel.querySelector('option[value="טופלה"]');
       if (doneOpt) doneOpt.classList.remove('hidden');
+      const allOpt = leadStSel.querySelector('option[value="ALL"]');
+      if (allOpt) allOpt.classList.remove('hidden');
     }
 
     switchRole(currentRole || 'tech');
@@ -457,17 +457,12 @@ function updateEditModeUi() {
     if (tabLeadLabel) tabLeadLabel.textContent = 'לפי אזור ויישוב';
     if (teacherView) teacherView.classList.add('hidden');
 
-    // Hide non-handling / closed / empty-garden UI elements
+    // Hide non-handling / empty-garden UI elements (keep closed & all status filters available)
     document.getElementById('techProgressStats')?.classList.add('hidden');
     document.getElementById('techProgressBarWrap')?.classList.add('hidden');
-    document.getElementById('tf-done')?.classList.add('hidden');
-    document.getElementById('tf-all')?.classList.add('hidden');
+    document.getElementById('tf-done')?.classList.remove('hidden');
+    document.getElementById('tf-all')?.classList.remove('hidden');
     document.getElementById('techAllGardensToggle')?.classList.add('hidden');
-
-    if (techFilter === 'done' || techFilter === 'all') {
-      techFilter = 'active';
-      setTechFilter('active');
-    }
 
     document.getElementById('leadManagerTopRow')?.classList.add('hidden');
     const leadGrid = document.getElementById('leadCountersGrid');
@@ -477,11 +472,10 @@ function updateEditModeUi() {
 
     const leadStSel = document.getElementById('leadStatusFilter');
     if (leadStSel) {
-      const allOpt = leadStSel.querySelector('option[value="ALL"]');
-      if (allOpt) allOpt.textContent = 'כל הפתוחות';
       const doneOpt = leadStSel.querySelector('option[value="טופלה"]');
-      if (doneOpt) doneOpt.classList.add('hidden');
-      if (leadStSel.value === 'טופלה') leadStSel.value = 'ALL';
+      if (doneOpt) doneOpt.classList.remove('hidden');
+      const allOpt = leadStSel.querySelector('option[value="ALL"]');
+      if (allOpt) allOpt.classList.remove('hidden');
     }
 
     if (currentRole === 'admin') {

@@ -2080,15 +2080,12 @@ function renderTechView() {
   document.getElementById('techProgressBar').style.width = `${pct}%`;
 
   let filtered = scoped;
-  if (!isManagerMode()) {
-    // View mode always restricts strictly to open/active tickets
-    filtered = scoped.filter(t => t.status !== 'טופלה');
-  }
   if (techFilter === 'active') filtered = filtered.filter(t => t.status !== 'טופלה');
-  if (techFilter === 'open') filtered = filtered.filter(t => t.status === 'פתוחה');
-  if (techFilter === 'inprog') filtered = filtered.filter(t => t.status === 'בטיפול');
-  if (techFilter === 'waiting') filtered = filtered.filter(t => t.status === 'ממתין לחלק');
-  if (techFilter === 'done' && isManagerMode()) filtered = scoped.filter(t => t.status === 'טופלה');
+  else if (techFilter === 'open') filtered = filtered.filter(t => t.status === 'פתוחה');
+  else if (techFilter === 'inprog') filtered = filtered.filter(t => t.status === 'בטיפול');
+  else if (techFilter === 'waiting') filtered = filtered.filter(t => t.status === 'ממתין לחלק');
+  else if (techFilter === 'done') filtered = filtered.filter(t => t.status === 'טופלה');
+  // techFilter === 'all' leaves all tickets (including closed) in filtered
 
   if (q) {
     filtered = filtered.filter(t => {
@@ -2109,7 +2106,7 @@ function renderTechView() {
 function renderLeadView() {
   const regFilter = document.getElementById('leadRegionFilter').value || 'ALL';
   const townFilter = document.getElementById('leadTownFilter').value || 'ALL';
-  const stFilter = document.getElementById('leadStatusFilter').value || 'ALL';
+  const stFilter = document.getElementById('leadStatusFilter').value || 'ACTIVE';
   const q = (document.getElementById('leadSearchInput')?.value || '').trim().toLowerCase();
 
   let scoped = tickets;
@@ -2125,10 +2122,12 @@ function renderLeadView() {
   document.getElementById('leadWaitingCount').textContent = scoped.filter(t => t.status === 'ממתין לחלק').length;
   document.getElementById('leadDoneCount').textContent = scoped.filter(t => t.status === 'טופלה').length;
 
-  let basePool = isManagerMode() ? scoped : scoped.filter(t => t.status !== 'טופלה');
-  let filtered = stFilter === 'ALL'
-    ? basePool
-    : basePool.filter(t => t.status === stFilter);
+  let filtered = scoped;
+  if (stFilter === 'ACTIVE') {
+    filtered = scoped.filter(t => t.status !== 'טופלה');
+  } else if (stFilter !== 'ALL') {
+    filtered = scoped.filter(t => t.status === stFilter);
+  }
 
   if (q) {
     filtered = filtered.filter(t => {
