@@ -1601,13 +1601,21 @@ function buildDirectStatusControlsHtml(t) {
   `;
 }
 
+function isRegionCollapsed(regionKey) {
+  return collapsedRegions[regionKey] === undefined ? true : Boolean(collapsedRegions[regionKey]);
+}
+
+function isTownCollapsed(townKey) {
+  return collapsedTowns[townKey] === undefined ? true : Boolean(collapsedTowns[townKey]);
+}
+
 function toggleRegionCollapse(regionKey) {
-  collapsedRegions[regionKey] = !collapsedRegions[regionKey];
+  collapsedRegions[regionKey] = !isRegionCollapsed(regionKey);
   renderAll();
 }
 
 function toggleTownCollapse(townKey) {
-  collapsedTowns[townKey] = !collapsedTowns[townKey];
+  collapsedTowns[townKey] = !isTownCollapsed(townKey);
   renderAll();
 }
 
@@ -1700,7 +1708,8 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
   let html = '';
 
   sortedRegions.forEach(rNode => {
-    const rCollapsed = Boolean(collapsedRegions[rNode.region]);
+    const hasSearchFilter = Boolean((scopeFilters.search || '').trim());
+    const rCollapsed = hasSearchFilter ? false : isRegionCollapsed(rNode.region);
     const mgrs = areaManagersList.filter(m => m.region === rNode.region || m.region === 'ALL').map(m => m.name).join(', ');
     const regUrgentCount = rNode.allTickets.filter(t => t.status !== 'טופלה' && t.priority === 'דחופה').length;
     const regActiveCount = rNode.open + rNode.inProg + rNode.waiting;
@@ -1728,7 +1737,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
 
       sortedTowns.forEach(tNode => {
         const townKey = rNode.region + '::' + tNode.town;
-        const tCollapsed = Boolean(collapsedTowns[townKey]);
+        const tCollapsed = hasSearchFilter ? false : isTownCollapsed(townKey);
         const townUrgentCount = tNode.allTickets.filter(t => t.status !== 'טופלה' && t.priority === 'דחופה').length;
         const gardensWithActive = Array.from(tNode.gardens.values()).filter(g => g.tickets.some(tk => tk.status !== 'טופלה')).length;
 
