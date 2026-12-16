@@ -1117,8 +1117,42 @@ function gardenDisplayTitle(g) {
   return stripTownSuffix(g.name, g.town) || g.name;
 }
 
-function formatGardenAddressInline(gardenObj, fallbackTown = '') {
-  const addr = String((gardenObj && gardenObj.address) || '').trim();
+function parseTicketKindergartenField(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { name: '', addressHint: '' };
+  const pipeIdx = s.indexOf('|');
+  if (pipeIdx >= 0) {
+    return {
+      name: s.slice(0, pipeIdx).trim(),
+      addressHint: s.slice(pipeIdx + 1).trim()
+    };
+  }
+  return { name: s, addressHint: '' };
+}
+
+function gardenTicketKey(g) {
+  if (!g) return '';
+  const baseTitle = gardenDisplayTitle(g);
+  const addr = String(g.address || '').trim();
+  if (addr) {
+    return `${baseTitle} | ${addr}`;
+  }
+  if (typeof g.lat === 'number' && typeof g.lng === 'number') {
+    const hasSameName = gardensList.some(x => x.id !== g.id && gardenDisplayTitle(x) === baseTitle && x.town === g.town);
+    if (hasSameName) {
+      return `${baseTitle} | ${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}`;
+    }
+  }
+  const hasSameNameNoAddr = gardensList.some(x => x.id !== g.id && gardenDisplayTitle(x) === baseTitle && x.town === g.town && !String(x.address || '').trim());
+  if (hasSameNameNoAddr && g.id) {
+    return `${baseTitle} | #${g.id}`;
+  }
+  return baseTitle;
+}
+
+function formatGardenAddressInline(gardenObj, fallbackTown = '', fallbackAddress = '') {
+  const rawAddr = String((gardenObj && gardenObj.address) || fallbackAddress || '').trim();
+  const addr = rawAddr.startsWith('#') ? '' : rawAddr;
   const town = String((gardenObj && gardenObj.town) || fallbackTown || '').trim();
   const cleanTown = (town && town !== 'כללי' && town !== 'ללא יישוב') ? town : '';
   if (addr) {
@@ -1138,23 +1172,26 @@ function formatGardenAddressInline(gardenObj, fallbackTown = '') {
 }
 
 function gardenNameWithAddressText(gardenObj, fallbackLabel = '', fallbackTown = '') {
+  const parsed = parseTicketKindergartenField(fallbackLabel);
   const town = (gardenObj && gardenObj.town) || fallbackTown || '';
   const name = gardenObj
     ? gardenDisplayTitle(gardenObj)
-    : (stripTownSuffix(fallbackLabel, town) || String(fallbackLabel || '').trim());
-  const addrText = formatGardenAddressInline(gardenObj, town);
+    : (stripTownSuffix(parsed.name, town) || parsed.name);
+  const addrText = formatGardenAddressInline(gardenObj, town, parsed.addressHint);
   if (!name) return addrText;
   return `${name} • ${addrText}`;
 }
 
-function gardenAddressBadgeHtml(gardenObj, fallbackTown = '') {
+function gardenAddressBadgeHtml(gardenObj, fallbackTown = '', fallbackAddress = '') {
+  const cleanFallbackAddr = String(fallbackAddress || '').trim();
   const hasRealAddress = Boolean(
-    gardenObj && (
+    (gardenObj && (
       (gardenObj.address && String(gardenObj.address).trim()) ||
       (typeof gardenObj.lat === 'number' && typeof gardenObj.lng === 'number')
-    )
+    )) ||
+    (cleanFallbackAddr && !cleanFallbackAddr.startsWith('#'))
   );
-  const addrText = formatGardenAddressInline(gardenObj, fallbackTown);
+  const addrText = formatGardenAddressInline(gardenObj, fallbackTown, cleanFallbackAddr);
   const cls = hasRealAddress
     ? 'inline-flex items-center text-[11px] font-bold text-sky-800 bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded-md'
     : 'inline-flex items-center text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md';
@@ -1166,7 +1203,7 @@ function normalizeAddressForCompare(addr, town = '') {
   const t = String(town || '').trim().toLowerCase();
   if (!a || a === 'בבנייה') return '';
   if (t && t !== 'כללי') {
-    a = a.replace(new RegExp('[,\s\-–—]+' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'), '').trim();
+    a = a.replace(new RegExp('[\\s,\\-–—]+' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'), '').trim();
   }
   a = a.replace(/\s+/g, ' ').replace(/["״׳']/g, '').trim();
   return a;
@@ -1207,34 +1244,76 @@ function findGardenRecord(kindergartenLabel, fallbackTown = '') {
   const clean = String(kindergartenLabel || '').trim();
   const cleanTown = String(fallbackTown || '').trim();
   if (!clean) return null;
-  let found = null;
+
+  const { name: parsedName, addressHint } = parseTicketKindergartenField(clean);
+  const baseName = parsedName || clean;
+
+  // 0. Exact ID hint (e.g. "שם מוסד | #g-123")
+  if (addressHint && addressHint.startsWith('#')) {
+    const byId = gardensList.find(g => g.id === addressHint.slice(1));
+    if (byId) return byId;
+  }
+
+  // 1. Exact match by name + address hint (distinguishes identical names at different addresses)
+  if (addressHint) {
+    const hintNorm = normalizeAddressForCompare(addressHint, cleanTown);
+    const matchesName = (g) => {
+      const gTitle = gardenDisplayTitle(g);
+      return g.name === baseName || gTitle === baseName || stripTownSuffix(baseName, g.town) === gTitle;
+    };
+    const matchesAddr = (g) => {
+      const gAddr = String(g.address || '').trim();
+      if (gAddr) {
+        if (gAddr === addressHint) return true;
+        const gNorm = normalizeAddressForCompare(gAddr, g.town);
+        if (hintNorm && gNorm && gNorm === hintNorm) return true;
+      }
+      if (typeof g.lat === 'number' && typeof g.lng === 'number') {
+        if (`${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}` === addressHint) return true;
+      }
+      return false;
+    };
+
+    if (cleanTown) {
+      const exactWithTown = gardensList.find(g => matchesName(g) && g.town === cleanTown && matchesAddr(g));
+      if (exactWithTown) return exactWithTown;
+    }
+    const exactAnyTown = gardensList.find(g => matchesName(g) && matchesAddr(g));
+    if (exactAnyTown) return exactAnyTown;
+  }
+
+  // 2. Exact full key / display string match
+  let found = gardensList.find(g => gardenTicketKey(g) === clean || gardenNameWithAddressText(g) === clean);
+  if (found) return found;
+
+  // 3. Fallback for legacy tickets saved without "| address"
   if (cleanTown) {
-    found = gardensList.find(g => (g.name === clean || gardenDisplayTitle(g) === clean) && g.town === cleanTown);
+    found = gardensList.find(g => (g.name === baseName || gardenDisplayTitle(g) === baseName) && g.town === cleanTown);
   }
   if (!found) {
-    found = gardensList.find(g => gardenNameWithAddressText(g) === clean);
+    found = gardensList.find(g => g.name === baseName || gardenDisplayTitle(g) === baseName);
   }
   if (!found) {
-    found = gardensList.find(g => g.name === clean || gardenDisplayTitle(g) === clean);
-  }
-  if (!found) {
-    found = gardensList.find(g => clean.startsWith(g.name) && (!cleanTown || g.town === cleanTown));
+    found = gardensList.find(g => baseName.startsWith(g.name) && (!cleanTown || g.town === cleanTown));
   }
   return found || null;
 }
 
 function resolveTicketContext(t) {
   const g = findGardenRecord(t.kindergarten, t.town);
+  const parsed = parseTicketKindergartenField(t.kindergarten);
   const town = (g && g.town) || t.town || extractTownFromGarden(t.kindergarten) || 'ללא יישוב';
   const region = (g && g.region) || inferRegionFromTown(town);
-  const address = (g && g.address) || '';
+  const address = (g && g.address) || (parsed.addressHint && !parsed.addressHint.startsWith('#') ? parsed.addressHint : '');
   const lat = (g && g.lat) || null;
   const lng = (g && g.lng) || null;
-  return { garden: g, town, region, address, lat, lng };
+  const displayName = g ? gardenDisplayTitle(g) : (stripTownSuffix(parsed.name, town) || parsed.name || String(t.kindergarten || '').trim());
+  return { garden: g, town, region, address, lat, lng, displayName };
 }
 
 function extractTownFromGarden(name) {
-  return extractTownFromGardenLabel(name) || 'כללי';
+  const parsed = parseTicketKindergartenField(name);
+  return extractTownFromGardenLabel(parsed.name, parsed.addressHint) || 'כללי';
 }
 
 function formatHebrewDateShort(isoStr) {
@@ -1255,8 +1334,9 @@ function formatHebrewDateShort(isoStr) {
 function getLastMaintenanceInfoForGarden(gardenObj, fallbackLabel) {
   const matching = tickets.filter(t => {
     const ctx = resolveTicketContext(t);
-    if (gardenObj && ctx.garden && ctx.garden.id === gardenObj.id) return true;
-    return t.kindergarten === fallbackLabel;
+    if (gardenObj && ctx.garden) return ctx.garden.id === gardenObj.id;
+    if (gardenObj) return t.kindergarten === gardenTicketKey(gardenObj) || t.kindergarten === fallbackLabel;
+    return ctx.displayName === fallbackLabel || t.kindergarten === fallbackLabel;
   });
   const closed = matching
     .filter(t => t.status === 'טופלה')
@@ -2124,8 +2204,8 @@ function renderShoppingList() {
           <div>
             <span class="text-[11px] font-extrabold text-purple-800 bg-purple-100 px-2 py-0.5 rounded">${escapeHtml(ctx.region)} • ${escapeHtml(ctx.town)}</span>
             <div class="flex items-center gap-1.5 flex-wrap mt-1">
-              <h4 class="text-sm font-extrabold text-slate-900">🏫 ${escapeHtml(stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten)}</h4>
-              ${gardenAddressBadgeHtml(ctx.garden, ctx.town)}
+              <h4 class="text-sm font-extrabold text-slate-900">🏫 ${escapeHtml(ctx.displayName)}</h4>
+              ${gardenAddressBadgeHtml(ctx.garden, ctx.town, ctx.address)}
             </div>
             <p class="text-xs font-bold text-slate-700">${escapeHtml(t.title)}</p>
           </div>
@@ -2694,14 +2774,17 @@ async function saveAddressModal() {
   const affectedLabels = new Set([
     oldGarden.name,
     gardenDisplayTitle(oldGarden),
-    ...duplicates.flatMap(d => [d.name, gardenDisplayTitle(d)])
+    gardenTicketKey(oldGarden),
+    ...duplicates.flatMap(d => [d.name, gardenDisplayTitle(d), gardenTicketKey(d)])
   ]);
 
   const ticketIndicesToUpdate = [];
   tickets.forEach((t, tIdx) => {
     const ctx = resolveTicketContext(t);
-    if (ctx.garden && affectedGardenIds.has(ctx.garden.id)) {
-      ticketIndicesToUpdate.push(tIdx);
+    if (ctx.garden) {
+      if (affectedGardenIds.has(ctx.garden.id)) {
+        ticketIndicesToUpdate.push(tIdx);
+      }
       return;
     }
     const tKind = String(t.kindergarten || '').trim();
@@ -2756,14 +2839,15 @@ async function saveAddressModal() {
   }
 
   const unifiedKindergartenTitle = gardenDisplayTitle(finalSavedGarden);
+  const unifiedKindergartenKey = gardenTicketKey(finalSavedGarden);
   const unifiedTown = finalSavedGarden.town;
 
   ticketIndicesToUpdate.forEach(tIdx => {
     const t = tickets[tIdx];
-    if (t.kindergarten !== unifiedKindergartenTitle || t.town !== unifiedTown) {
+    if (t.kindergarten !== unifiedKindergartenKey || t.town !== unifiedTown) {
       const updatedTicket = {
         ...t,
-        kindergarten: unifiedKindergartenTitle,
+        kindergarten: unifiedKindergartenKey,
         town: unifiedTown
       };
       tickets[tIdx] = updatedTicket;

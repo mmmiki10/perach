@@ -341,7 +341,7 @@ function applyParsedWhatsAppToForm() {
 async function createTicketDirectlyFromParsed(parsed, showBanner = true) {
   if (!parsed) return false;
   const gardenLabel = parsed.garden
-    ? gardenDisplayTitle(parsed.garden)
+    ? gardenTicketKey(parsed.garden)
     : (parsed.customGardenName ? gardenDisplayTitle({ name: parsed.customGardenName, town: parsed.town || 'כללי' }) : '');
 
   if (!gardenLabel) {
@@ -1166,10 +1166,11 @@ async function importScannedMaintenanceItems() {
 
     for (const item of toImport) {
       const randNum = Math.floor(104 + Math.random() * 890);
+      const matchedG = item.gardenId ? gardensList.find(g => g.id === item.gardenId) : null;
       const newObj = {
         id: 'SH-' + randNum,
-        town: item.town || 'כללי',
-        kindergarten: item.gardenLabel || 'כללי',
+        town: (matchedG && matchedG.town) || item.town || 'כללי',
+        kindergarten: matchedG ? gardenTicketKey(matchedG) : (item.gardenLabel || 'כללי'),
         category: item.category || 'כללי',
         title: item.title,
         description: `נקלט מ-${item.sourceLabel}: "${item.rawText}"`,
@@ -1439,8 +1440,8 @@ function renderTeacherView() {
         const openForGarden = tickets.filter(t => {
           if (t.status === 'טופלה') return false;
           const ctx = resolveTicketContext(t);
-          if (ctx.garden && ctx.garden.id === g.id) return true;
-          return t.kindergarten === label;
+          if (ctx.garden) return ctx.garden.id === g.id;
+          return t.kindergarten === gardenTicketKey(g) || t.kindergarten === label;
         });
 
         html += `
@@ -1688,7 +1689,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
 
   ticketList.forEach(t => {
     const ctx = resolveTicketContext(t);
-    const { rNode, tNode, gNode } = ensureGardenNode(ctx.garden, t.kindergarten, ctx.town, ctx.region);
+    const { rNode, tNode, gNode } = ensureGardenNode(ctx.garden, ctx.displayName, ctx.town, ctx.region);
     rNode.allTickets.push(t);
     rNode.total++;
     if (t.status === 'פתוחה') rNode.open++;
@@ -2026,8 +2027,8 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
               ${priorityBadge(t.priority)}
             </div>
             <div class="flex items-center gap-1.5 flex-wrap mt-1">
-              <h3 class="text-base font-extrabold text-slate-900">🏫 ${escapeHtml(stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten)}</h3>
-              ${gardenAddressBadgeHtml(ctx.garden, ctx.town)}
+              <h3 class="text-base font-extrabold text-slate-900">🏫 ${escapeHtml(ctx.displayName)}</h3>
+              ${gardenAddressBadgeHtml(ctx.garden, ctx.town, ctx.address)}
             </div>
             ${(ctx.garden && typeof ctx.garden.lat === 'number' && typeof ctx.garden.lng === 'number') ? `
               <div class="text-[11px] mt-0.5 text-sky-800 font-semibold">${escapeHtml(nav.label)}</div>
@@ -2434,16 +2435,15 @@ async function submitNewTicket(e) {
       lat: null,
       lng: null
     };
-    kindergartenDisplay = gardenDisplayTitle(tempGarden);
     // Only add to master gardens directory if in Area Manager Mode
     if (isManagerMode()) {
       gardensList.unshift(tempGarden);
       dirChanged = true;
     }
+    kindergartenDisplay = gardenTicketKey(tempGarden);
   } else {
     const gIdx = gardensList.findIndex(x => x.id === sel.value);
     if (gIdx >= 0) {
-      kindergartenDisplay = gardenDisplayTitle(gardensList[gIdx]);
       // Only modify master garden record if in Area Manager Mode
       if (isManagerMode()) {
         if (addressVal && gardensList[gIdx].address !== addressVal) {
@@ -2459,6 +2459,7 @@ async function submitNewTicket(e) {
           dirChanged = true;
         }
       }
+      kindergartenDisplay = gardenTicketKey(gardensList[gIdx]);
     } else {
       kindergartenDisplay = sel.value;
     }
@@ -2786,7 +2787,7 @@ function renderTransferGardensList() {
   if (confirmBtn) {
     if (targetGarden && targetGarden.id !== currentGardenId) {
       confirmBtn.disabled = false;
-      confirmBtn.textContent = `🔄 העבר אל: ${gardenDisplayTitle(targetGarden)}`;
+      confirmBtn.textContent = `🔄 העבר אל: ${gardenNameWithAddressText(targetGarden)}`;
       confirmBtn.className = 'flex-1 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition';
     } else {
       confirmBtn.disabled = true;
@@ -2803,12 +2804,14 @@ async function confirmTransferTicketInstitution() {
   if (!t || !newGarden) return;
 
   const newLabel = gardenDisplayTitle(newGarden);
+  const newKindergartenKey = gardenTicketKey(newGarden);
+  const newFullDisplay = gardenNameWithAddressText(newGarden);
   const newTown = newGarden.town || 'כללי';
   const updateAssignee = Boolean(document.getElementById('ttUpdateAssigneeCheckbox')?.checked);
 
   const updated = {
     ...t,
-    kindergarten: newLabel,
+    kindergarten: newKindergartenKey,
     town: newTown,
     assigned_to: updateAssignee ? getRegionalAssignee(newGarden.region) : t.assigned_to
   };
@@ -2816,7 +2819,7 @@ async function confirmTransferTicketInstitution() {
   const transferredTicketId = t.id;
   closeTransferTicketModal();
 
-  await saveTicket(updated, `הועברה קריאה ל-${newLabel}`);
+  await saveTicket(updated, `הועברה קריאה ל-${newFullDisplay}`);
 
   // If workModal is currently open on this same ticket, refresh its header & navigation immediately without losing unsaved notes
   if (activeWorkTicketId === transferredTicketId) {
@@ -2866,8 +2869,8 @@ function openMultiWhatsAppReportModal(preselectedIds = [], draftOverride = null)
 function openMultiWhatsAppReportForGarden(gardenId, fallbackLabel = '') {
   const matchingIds = tickets.filter(t => {
     const ctx = resolveTicketContext(t);
-    if (gardenId && ctx.garden && ctx.garden.id === gardenId) return true;
-    return fallbackLabel && t.kindergarten === fallbackLabel;
+    if (gardenId && ctx.garden) return ctx.garden.id === gardenId;
+    return fallbackLabel && (ctx.displayName === fallbackLabel || t.kindergarten === fallbackLabel);
   }).map(t => t.id);
 
   openMultiWhatsAppReportModal(matchingIds);
@@ -2919,8 +2922,8 @@ function getFilteredTicketsForMultiWa() {
     const targetG = gardensList.find(g => g.id === gardenFilter);
     list = list.filter(t => {
       const ctx = resolveTicketContext(t);
-      if (ctx.garden && ctx.garden.id === gardenFilter) return true;
-      return targetG && t.kindergarten === gardenDisplayTitle(targetG);
+      if (ctx.garden) return ctx.garden.id === gardenFilter;
+      return targetG && (t.kindergarten === gardenTicketKey(targetG) || ctx.displayName === gardenDisplayTitle(targetG));
     });
   }
   if (stFilter === 'ACTIVE') {
@@ -2982,7 +2985,6 @@ function renderMultiWhatsAppTicketsList() {
   container.innerHTML = filtered.map(t => {
     const ctx = resolveTicketContext(t);
     const checked = wmrSelectedIds.has(t.id);
-    const instName = stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten;
     return `
       <div onclick="toggleMultiWaTicket('${escapeAttr(t.id)}')" class="block p-2.5 rounded-xl border-2 cursor-pointer transition ${checked ? 'bg-emerald-50/90 border-emerald-600 shadow-xs' : 'bg-white border-slate-200 hover:border-emerald-300'}">
         <div class="flex items-start gap-2.5">
@@ -2996,8 +2998,8 @@ function renderMultiWhatsAppTicketsList() {
               ${statusBadge(t.status)}
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(instName)}</span>
-              ${gardenAddressBadgeHtml(ctx.garden, ctx.town)}
+              <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(ctx.displayName)}</span>
+              ${gardenAddressBadgeHtml(ctx.garden, ctx.town, ctx.address)}
             </div>
             <div class="text-xs font-bold text-slate-800">${escapeHtml(t.title)}</div>
             <div class="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
@@ -3211,7 +3213,7 @@ function exportCSV() {
       t.id,
       ctx.region,
       ctx.town,
-      `"${(t.kindergarten || '').replace(/"/g, '""')}"`,
+      `"${(ctx.displayName || t.kindergarten || '').replace(/"/g, '""')}"`,
       `"${(ctx.address || '').replace(/"/g, '""')}"`,
       t.category,
       `"${(t.title || '').replace(/"/g, '""')}"`,
