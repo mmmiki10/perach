@@ -1,4 +1,4 @@
-// Perach App Core v28
+// Perach App Core v29
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1924,6 +1924,40 @@ function normalizeHebrewFinals(str) {
     .replace(/ץ/g, 'צ');
 }
 
+function getHebrewTokenVariants(tok) {
+  const out = [];
+  const add = (v) => { if (v && !out.includes(v)) out.push(v); };
+  add(tok);
+
+  const bases = [tok];
+  // Strip leading Hebrew prefixes (ה/ב/ל/מ/ו/כ/ש) and double prefixes (וה/בה/לה/מה)
+  if (tok.length >= 3 && /^[הבלמוכש]/.test(tok)) {
+    const stripped = tok.slice(1);
+    add(stripped);
+    bases.push(stripped);
+    if (stripped.length >= 3 && stripped[0] === 'ה') {
+      const stripped2 = stripped.slice(1);
+      add(stripped2);
+      bases.push(stripped2);
+    }
+  }
+
+  // Strip common Hebrew plural / feminine / construct endings when resulting stem has >= 3 letters
+  bases.forEach(b => {
+    if (b.length >= 5 && (b.endsWith('ימ') || b.endsWith('ות'))) {
+      add(b.slice(0, -2));
+    }
+    if (b.length >= 4 && b.endsWith('י')) {
+      add(b.slice(0, -1));
+    }
+    if (b.length >= 4 && b.endsWith('ה')) {
+      add(b.slice(0, -1));
+    }
+  });
+
+  return out;
+}
+
 function matchesSmartSearch(haystack, rawQuery) {
   const qNorm = normalizeSearchText(rawQuery);
   if (!qNorm) return true;
@@ -1940,26 +1974,77 @@ function matchesSmartSearch(haystack, rawQuery) {
   const qCompact = qFin.replace(/\s+/g, '');
   if (qCompact.length >= 2 && hCompact.includes(qCompact)) return true;
 
-  const tokens = qFin.split(' ').filter(Boolean);
-  const allMatch = (tokList) => tokList.every(tok => {
-    if (hFin.includes(tok) || hCompact.includes(tok)) return true;
-    // Handle common Hebrew prepositions attached to words (ב/ל/מ/ה)
-    if (tok.length >= 3 && /^[בלמה]/.test(tok)) {
-      const stripped = tok.slice(1);
-      if (hFin.includes(stripped)) return true;
+  const hWords = hFin.split(' ').filter(Boolean);
+  const hWordVariants = new Set();
+  for (let i = 0; i < hWords.length; i++) {
+    const vars = getHebrewTokenVariants(hWords[i]);
+    for (let j = 0; j < vars.length; j++) {
+      if (vars[j].length >= 3) hWordVariants.add(vars[j]);
+    }
+  }
+
+  const tokenMatches = (tok) => {
+    const vars = getHebrewTokenVariants(tok);
+    for (let i = 0; i < vars.length; i++) {
+      const v = vars[i];
+      if (hFin.includes(v) || hCompact.includes(v)) return true;
+      if (v.length >= 3 && hWordVariants.has(v)) return true;
     }
     return false;
-  });
+  };
 
-  if (tokens.length > 1 && allMatch(tokens)) return true;
+  const tokens = qFin.split(' ').filter(Boolean);
+  const allMatch = (tokList) => tokList.length > 0 && tokList.every(tokenMatches);
 
-  // Allow queries like "גן משי" to match an institution saved as just "משי" or "מש״י"
+  if (allMatch(tokens)) return true;
+
+  // Allow queries like "גן משי" / "גן ארזים" to match an institution saved as "משי" / "ארז"
   const coreTokens = tokens.filter(t => !HEBREW_SEARCH_GENERIC_TOKENS.has(t));
   if (coreTokens.length > 0 && coreTokens.length < tokens.length && allMatch(coreTokens)) {
     return true;
   }
 
   return false;
+}
+
+// Returns ALL gardens in directory (with or without addresses/towns) PLUS any institutions appearing on tickets
+function getAllSearchableGardens() {
+  const result = [...gardensList];
+  const seenKeys = new Set();
+
+  gardensList.forEach(g => {
+    const disp = normalizeHebrewFinals(normalizeSearchText(gardenDisplayTitle(g)));
+    const town = normalizeHebrewFinals(normalizeSearchText(g.town || ''));
+    const addr = normalizeHebrewFinals(normalizeSearchText(g.address || ''));
+    seenKeys.add(`${disp}::${town}::${addr}`);
+    if (!addr) seenKeys.add(`${disp}::${town}::`);
+  });
+
+  tickets.forEach(t => {
+    const ctx = resolveTicketContext(t);
+    if (ctx.garden) return;
+    const rawDisp = String(ctx.displayName || t.kindergarten || '').trim();
+    if (!rawDisp) return;
+    const tTown = String(ctx.town || t.town || 'כללי').trim();
+    const tAddr = String(ctx.address || '').trim();
+    const key = `${normalizeHebrewFinals(normalizeSearchText(rawDisp))}::${normalizeHebrewFinals(normalizeSearchText(tTown))}::${normalizeHebrewFinals(normalizeSearchText(tAddr))}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+
+    result.push({
+      id: 'tk:' + encodeURIComponent(`${rawDisp}||${tTown}||${tAddr}`).slice(0, 60),
+      name: rawDisp,
+      town: tTown,
+      region: ctx.region || inferRegionFromTown(tTown) || regionsList[0] || 'השומרון',
+      address: tAddr,
+      lat: null,
+      lng: null,
+      _fromTicket: true,
+      _rawKindergarten: t.kindergarten || rawDisp
+    });
+  });
+
+  return result;
 }
 
 function getAllRegions() {
@@ -2702,7 +2787,7 @@ function populateNewTicketTowns(preferredTown = 'ALL') {
   const townInp = document.getElementById('ntTown');
   if (!townSel) return;
 
-  const regionGardens = gardensList.filter(g => !ntReg || g.region === ntReg);
+  const regionGardens = getAllSearchableGardens().filter(g => !ntReg || g.region === ntReg);
   const townCounts = new Map();
   regionGardens.forEach(g => {
     const t = String(g.town || '').trim();
@@ -2773,44 +2858,120 @@ function onNewTicketTownTyping() {
   populateNewTicketGardens();
 }
 
+function pickNewTicketGardenFromSearch(gardenId) {
+  const ntGardenSel = document.getElementById('ntGardenSelect');
+  const resultsBox = document.getElementById('ntSearchResultsList');
+  if (!ntGardenSel) return;
+
+  if (Array.from(ntGardenSel.options).some(o => o.value === gardenId)) {
+    ntGardenSel.value = gardenId;
+    onGardenSelectChange();
+  }
+  if (resultsBox) {
+    renderNewTicketQuickResultsList(gardenId);
+  }
+}
+
+let _lastNtQuickResults = [];
+
+function renderNewTicketQuickResultsList(selectedId = '') {
+  const resultsBox = document.getElementById('ntSearchResultsList');
+  const quickQRaw = (document.getElementById('ntQuickSearch')?.value || '').trim();
+  if (!resultsBox) return;
+
+  if (!quickQRaw) {
+    resultsBox.classList.add('hidden');
+    resultsBox.innerHTML = '';
+    return;
+  }
+
+  const ntReg = document.getElementById('ntRegion')?.value || '';
+  if (!_lastNtQuickResults.length) {
+    resultsBox.innerHTML = `
+      <div class="px-2.5 py-2 text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg leading-snug">
+        לא נמצא מוסד בשם <b>"${escapeHtml(quickQRaw)}"</b> ברשימה — השם מולא אוטומטית למטה כדי שתוכל לפתוח קריאה מיד.
+      </div>
+    `;
+    resultsBox.classList.remove('hidden');
+    return;
+  }
+
+  resultsBox.innerHTML = _lastNtQuickResults.slice(0, 12).map(g => {
+    const isSelected = g.id === selectedId;
+    const isOtherRegion = Boolean(ntReg && g.region && g.region !== ntReg);
+    const hasAddr = Boolean((g.address && g.address.trim()) || (typeof g.lat === 'number' && typeof g.lng === 'number'));
+    return `
+      <button type="button" onclick="pickNewTicketGardenFromSearch('${escapeAttr(g.id)}')" class="w-full text-right px-2.5 py-2 rounded-lg border transition flex items-center justify-between gap-2 ${isSelected ? 'bg-teal-50 border-teal-600 shadow-2xs' : 'bg-white border-slate-200 hover:border-teal-400'}">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(gardenDisplayTitle(g))}</span>
+            ${!hasAddr ? '<span class="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.2 rounded">ללא כתובת</span>' : ''}
+            ${isOtherRegion ? `<span class="text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200 px-1.5 py-0.2 rounded">🗺️ ${escapeHtml(g.region)}</span>` : ''}
+          </div>
+          <div class="text-[10px] font-semibold text-slate-500 mt-0.5 truncate">📍 ${escapeHtml(formatGardenAddressInline(g, g.town))}</div>
+        </div>
+        <span class="shrink-0 text-[11px] font-extrabold ${isSelected ? 'text-teal-700' : 'text-slate-400'}">${isSelected ? '✓ נבחר' : 'בחר'}</span>
+      </button>
+    `;
+  }).join('');
+  resultsBox.classList.remove('hidden');
+}
+
 function populateNewTicketGardens(preferredGardenId = null) {
   const ntReg = document.getElementById('ntRegion')?.value || '';
   const townSelVal = document.getElementById('ntTownSelect')?.value || 'ALL';
   const customTownVal = (townSelVal === '__CUSTOM__') ? (document.getElementById('ntTown')?.value || '').trim() : '';
-  const quickQ = (document.getElementById('ntQuickSearch')?.value || '').trim().toLowerCase();
+  const quickQRaw = (document.getElementById('ntQuickSearch')?.value || '').trim();
+  const quickQ = quickQRaw.toLowerCase();
   const ntGardenSel = document.getElementById('ntGardenSelect');
   const gardenLbl = document.getElementById('ntGardenLabel');
   const townBadge = document.getElementById('ntTownFilterBadge');
   if (!ntGardenSel) return;
 
-  let listToUse = gardensList.filter(g => !ntReg || g.region === ntReg);
+  const allSearchable = getAllSearchableGardens();
+  let listToUse = allSearchable.filter(g => !ntReg || g.region === ntReg);
   let activeTownLabel = '';
-
-  if (townSelVal && townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__') {
-    listToUse = listToUse.filter(g => g.town === townSelVal);
-    activeTownLabel = townSelVal;
-  } else if (townSelVal === '__CUSTOM__' && customTownVal) {
-    const matchedByTypedTown = listToUse.filter(g => (g.town || '').toLowerCase().includes(customTownVal.toLowerCase()));
-    if (matchedByTypedTown.length) {
-      listToUse = matchedByTypedTown;
-      activeTownLabel = customTownVal;
-    }
-  }
-
   let searchedNationwide = false;
+
   if (quickQ) {
-    const matchGarden = (g) => matchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)} ${g.town || ''} ${g.region || ''} ${g.address || ''} ${g.contact_name || ''}`, quickQ);
-    listToUse = listToUse.filter(matchGarden);
-    if (listToUse.length === 0) {
-      listToUse = gardensList.filter(matchGarden);
-      if (listToUse.length > 0) {
-        searchedNationwide = true;
-        activeTownLabel = '';
+    // Search across ALL institutions (with OR without addresses, with OR without towns, current region + nationwide)
+    const matchNameOnly = (g) => matchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)}`, quickQ);
+    const matchFull = (g) => matchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)} ${g.town || ''} ${g.region || ''} ${g.address || ''} ${g.contact_name || ''}`, quickQ);
+
+    const matchedAll = allSearchable.filter(matchFull);
+    const scoreGarden = (g) => {
+      const inReg = (!ntReg || g.region === ntReg) ? 1 : 0;
+      const inTown = (townSelVal && townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__' && g.town === townSelVal) ? 1 : 0;
+      const nameHit = matchNameOnly(g) ? 1 : 0;
+      // Rank: 1) name match in current region/town, 2) name match anywhere, 3) town/address match in current region, 4) other
+      return (nameHit * 100) + (inReg * 40) + (inTown * 20);
+    };
+
+    listToUse = matchedAll.sort((a, b) => {
+      const diff = scoreGarden(b) - scoreGarden(a);
+      if (diff !== 0) return diff;
+      return gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he');
+    });
+
+    if (listToUse.some(g => ntReg && g.region && g.region !== ntReg)) {
+      searchedNationwide = true;
+    }
+    activeTownLabel = '';
+    _lastNtQuickResults = listToUse;
+  } else {
+    _lastNtQuickResults = [];
+    if (townSelVal && townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__') {
+      listToUse = listToUse.filter(g => g.town === townSelVal);
+      activeTownLabel = townSelVal;
+    } else if (townSelVal === '__CUSTOM__' && customTownVal) {
+      const matchedByTypedTown = listToUse.filter(g => matchesSmartSearch(g.town || '', customTownVal));
+      if (matchedByTypedTown.length) {
+        listToUse = matchedByTypedTown;
+        activeTownLabel = customTownVal;
       }
     }
+    listToUse = listToUse.slice().sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
   }
-
-  listToUse = listToUse.slice().sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
 
   if (gardenLbl) {
     gardenLbl.textContent = searchedNationwide
@@ -2832,9 +2993,10 @@ function populateNewTicketGardens(preferredGardenId = null) {
     ntGardenSel.innerHTML = `<option value="__CUSTOM__">לא נמצא מוסד תואם — הקלד שם מוסד חדש...</option>`;
     ntGardenSel.value = '__CUSTOM__';
   } else {
-    ntGardenSel.innerHTML = listToUse.map(g =>
-      `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`
-    ).join('') + `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
+    ntGardenSel.innerHTML = listToUse.map(g => {
+      const regTag = (searchedNationwide && g.region) ? ` [${g.region}]` : '';
+      return `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}${escapeHtml(regTag)}</option>`;
+    }).join('') + `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
 
     if (preferredGardenId === '__CUSTOM__') {
       ntGardenSel.value = '__CUSTOM__';
@@ -2842,7 +3004,9 @@ function populateNewTicketGardens(preferredGardenId = null) {
       ntGardenSel.value = preferredGardenId;
     }
   }
+
   onGardenSelectChange();
+  renderNewTicketQuickResultsList(ntGardenSel.value);
 }
 
 function getRegionalAssignee(regionVal) {
@@ -2885,6 +3049,11 @@ function onGardenSelectChange() {
   if (sel.value === '__CUSTOM__') {
     customInp.classList.remove('hidden');
     customInp.required = true;
+    // Auto-fill custom garden input from search query if empty so user doesn't have to re-type
+    const typedSearch = (document.getElementById('ntQuickSearch')?.value || '').trim();
+    if (typedSearch && !customInp.value.trim()) {
+      customInp.value = typedSearch;
+    }
     addrInp.value = '';
     if (addrWrap) addrWrap.classList.remove('hidden');
     if (townSel && townInp) {
@@ -2904,10 +3073,10 @@ function onGardenSelectChange() {
       if (isManagerMode()) addrWrap.classList.remove('hidden');
       else addrWrap.classList.add('hidden');
     }
-    const g = gardensList.find(x => x.id === sel.value);
+    const g = getAllSearchableGardens().find(x => x.id === sel.value);
     if (g) {
       if (townInp) {
-        townInp.value = g.town || '';
+        townInp.value = (g.town && g.town !== 'כללי') ? g.town : '';
         if (!townSel || townSel.value !== '__CUSTOM__') {
           townInp.classList.add('hidden');
           townInp.required = false;

@@ -1,4 +1,4 @@
-// Perach App Features v28
+// Perach App Features v29
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -3931,7 +3931,7 @@ function checkNewTicketDuplicates() {
     return;
   }
 
-  const targetG = gardensList.find(g => g.id === sel.value);
+  const targetG = (typeof getAllSearchableGardens === 'function' ? getAllSearchableGardens() : gardensList).find(g => g.id === sel.value);
   if (!targetG) {
     box.classList.add('hidden');
     return;
@@ -4033,6 +4033,11 @@ function openNewTicketModal() {
     : document.getElementById('leadTownFilter')?.value;
   const qs = document.getElementById('ntQuickSearch');
   if (qs) qs.value = '';
+  const srBox = document.getElementById('ntSearchResultsList');
+  if (srBox) {
+    srBox.classList.add('hidden');
+    srBox.innerHTML = '';
+  }
 
   clearNewTicketPhoto();
   populateNewTicketTowns(preferredTown && preferredTown !== 'ALL' ? preferredTown : 'ALL');
@@ -4202,7 +4207,29 @@ async function submitNewTicket(e) {
       }
       kindergartenDisplay = gardenTicketKey(gardensList[gIdx]);
     } else {
-      kindergartenDisplay = sel.value;
+      const fromTicketG = (typeof getAllSearchableGardens === 'function')
+        ? getAllSearchableGardens().find(x => x.id === sel.value)
+        : null;
+      if (fromTicketG) {
+        townVal = (fromTicketG.town && fromTicketG.town !== 'כללי') ? fromTicketG.town : townVal;
+        const resolvedAddr = addressVal || fromTicketG.address || '';
+        const normalizedObj = {
+          id: makeId('g'),
+          name: gardenDisplayTitle(fromTicketG) || fromTicketG.name,
+          town: townVal,
+          region: fromTicketG.region || regionVal,
+          address: resolvedAddr,
+          lat: null,
+          lng: null
+        };
+        if (isManagerMode()) {
+          gardensList.unshift(normalizedObj);
+          dirChanged = true;
+        }
+        kindergartenDisplay = resolvedAddr ? gardenTicketKey(normalizedObj) : (fromTicketG._rawKindergarten || gardenTicketKey(normalizedObj));
+      } else {
+        kindergartenDisplay = sel.value;
+      }
     }
   }
 

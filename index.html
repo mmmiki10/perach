@@ -1364,7 +1364,8 @@ NOTIFY pgrst, 'reload schema';</pre>
             <label id="ntGardenLabel" class="block text-xs font-bold text-slate-700">בחר מוסד *</label>
             <span id="ntTownFilterBadge" class="hidden text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded-full"></span>
           </div>
-          <input id="ntQuickSearch" type="text" oninput="debounceUi('ntQuickSearch', populateNewTicketGardens, 120)" placeholder="🔍 סינון מהיר לפי שם יישוב, מוסד או כתובת..." class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none" />
+          <input id="ntQuickSearch" type="text" oninput="debounceUi('ntQuickSearch', populateNewTicketGardens, 100)" placeholder="🔍 חיפוש מהיר לפי שם מוסד (גם ללא כתובת), יישוב או כתובת..." class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none" />
+          <div id="ntSearchResultsList" class="hidden space-y-1 max-h-48 overflow-y-auto bg-slate-50 border border-teal-200 rounded-xl p-1.5"></div>
           <select id="ntGardenSelect" onchange="onGardenSelectChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900"></select>
           <input id="ntCustomGarden" placeholder="הקלד שם מוסד חדש..." class="hidden mt-2 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold" />
         </div>
@@ -2086,7 +2087,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 28)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 29)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -2542,8 +2543,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v28"></script>
-  <script src="app-features.js?v=perach-split-v28"></script>
+  <script src="app-core.js?v=perach-split-v29"></script>
+  <script src="app-features.js?v=perach-split-v29"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">
