@@ -1579,7 +1579,7 @@ NOTIFY pgrst, 'reload schema';</pre>
   </div>
 
   <!-- ==================== MODAL: TRANSFER TICKET TO ANOTHER INSTITUTION (ALL ROLES) ==================== -->
-  <div id="transferTicketModal" class="hidden fixed inset-0 z-[55] modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+  <div id="transferTicketModal" onclick="if(event.target===this) closeTransferTicketModal()" style="z-index: 70;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] flex flex-col">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
         <div class="flex items-center gap-2">
@@ -1637,7 +1637,7 @@ NOTIFY pgrst, 'reload schema';</pre>
   </div>
 
   <!-- ==================== MODAL: MULTI-TICKET WHATSAPP STATUS REPORT ==================== -->
-  <div id="waMultiReportModal" class="hidden fixed inset-0 z-[55] modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+  <div id="waMultiReportModal" onclick="if(event.target===this) closeMultiWhatsAppReportModal()" style="z-index: 70;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[94vh] flex flex-col">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
         <div class="flex items-center gap-2">
@@ -1722,7 +1722,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 22)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -1894,8 +1894,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v21"></script>
-  <script src="app-features.js?v=perach-split-v21"></script>
+  <script src="app-core.js?v=perach-split-v22"></script>
+  <script src="app-features.js?v=perach-split-v22"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-20 left-4 right-4 z-[60] max-w-lg mx-auto">

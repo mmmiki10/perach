@@ -1,15 +1,22 @@
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
-  if (typeof window.getAppBaseUrl === 'function') {
-    return window.getAppBaseUrl();
+  try {
+    return (window.location.origin + window.location.pathname).replace(/\/index\.html$/i, '/');
+  } catch (e) {
+    return '';
   }
-  return (window.location.origin + window.location.pathname).replace(/\/index\.html$/i, '/');
 }
 
 function openWhatsAppUrlSafe(msg, phone = '') {
-  const base = phone ? `https://wa.me/${phone}` : 'https://wa.me/';
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
+  const base = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://wa.me/';
   const url = `${base}?text=${encodeURIComponent(msg)}`;
-  const win = window.open(url, '_blank');
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  if (isStandalone) {
+    window.location.href = url;
+    return;
+  }
+  const win = window.open(url, '_blank', 'noopener,noreferrer');
   if (!win) {
     window.location.href = url;
   }
@@ -57,7 +64,7 @@ function openWhatsAppHubModal(defaultTab = 'intake') {
   populateWaLinkRegions();
   const autoBox = document.getElementById('waAutomationTemplateBox');
   if (autoBox) {
-    autoBox.textContent = `${getAppBaseUrl()}?wa_text={טקסט_ההודעה}&autosave=1`;
+    autoBox.textContent = `${safeGetAppBaseUrl()}?wa_text={טקסט_ההודעה}&autosave=1`;
   }
   analyzeWhatsAppText();
   document.getElementById('whatsappHubModal').classList.remove('hidden');
@@ -489,14 +496,14 @@ function populateWaLinkGardens() {
 }
 
 function buildGardenDirectReportUrl(gardenId) {
-  return `${getAppBaseUrl()}?new=1&garden=${encodeURIComponent(gardenId)}`;
+  return `${safeGetAppBaseUrl()}?new=1&garden=${encodeURIComponent(gardenId)}`;
 }
 
 function updateWaGeneratedLinkPreview() {
   const gId = document.getElementById('waLinkGardenSelect')?.value;
   const box = document.getElementById('waGeneratedLinkBox');
   if (!box) return;
-  box.textContent = gId ? buildGardenDirectReportUrl(gId) : `${getAppBaseUrl()}?new=1`;
+  box.textContent = gId ? buildGardenDirectReportUrl(gId) : `${safeGetAppBaseUrl()}?new=1`;
 }
 
 function sendGardenDirectWhatsAppById(gardenId) {
@@ -509,7 +516,7 @@ function sendGardenDirectWhatsAppById(gardenId) {
     `לדיווח מהיר על תקלה יש ללחוץ על הקישור הבא:`,
     url
   ].join('\n');
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  openWhatsAppUrlSafe(msg);
 }
 
 function sendSelectedGardenLinkToWhatsApp() {
@@ -529,13 +536,13 @@ function copySelectedGardenLink() {
 }
 
 function sendSecretaryPortalWhatsApp() {
-  const url = `${getAppBaseUrl()}?new=1`;
+  const url = `${safeGetAppBaseUrl()}?new=1`;
   const msg = [
     `*מערכת קריאות תחזוקה ארצית • עמותת פרח* 🛠️`,
     `קישור ישיר לפתיחת קריאות תחזוקה עבור כל המוסדות והאזורים:`,
     url
   ].join('\n');
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  openWhatsAppUrlSafe(msg);
 }
 
 function copyAutomationTemplate() {
@@ -564,7 +571,7 @@ async function handleIncomingUrlParams() {
 
   // Clean URL immediately so reloads don't re-trigger
   try {
-    window.history.replaceState({}, document.title, getAppBaseUrl());
+    window.history.replaceState({}, document.title, safeGetAppBaseUrl());
   } catch (e) {}
 
   if (ticketParam) {
@@ -2231,7 +2238,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                       <span>🗺️</span>
                       <span>Maps</span>
                     </a>
-                    <button type="button" onclick="openMultiWhatsAppReportForGarden('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-emerald-200 transition" title="שלח דיווח וואטסאפ על כל הקריאות של מוסד זה">
+                    <button type="button" onclick="event.stopPropagation(); openMultiWhatsAppReportForGarden('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-emerald-200 transition" title="שלח דיווח וואטסאפ על כל הקריאות של מוסד זה">
                       <span>💬</span>
                       <span>דווח מוסד</span>
                     </button>
@@ -3245,25 +3252,30 @@ function buildWhatsAppSummaryMessage(ticketData) {
 }
 
 function shareActiveTicketWhatsApp() {
-  const t = tickets.find(x => x.id === activeWorkTicketId);
+  const t = tickets.find(x => String(x.id) === String(activeWorkTicketId));
   if (!t) return;
   const editedTitle = isManagerMode()
     ? ((document.getElementById('wmTitleInput')?.value || '').trim() || t.title)
     : t.title;
+  const assignedEl = document.getElementById('wmAssignedSelect');
+  const notesEl = document.getElementById('wmNotes');
   const draftTicket = {
     ...t,
     title: editedTitle,
     status: workDraftStatus,
-    assigned_to: document.getElementById('wmAssignedSelect').value || t.assigned_to,
+    assigned_to: (assignedEl && assignedEl.value) ? assignedEl.value : t.assigned_to,
     materials: workDraftMaterials,
-    notes: document.getElementById('wmNotes').value.trim()
+    notes: notesEl ? notesEl.value.trim() : (t.notes || '')
   };
   openMultiWhatsAppReportModal([t.id], draftTicket);
 }
 
 function shareTicketWhatsAppById(ticketId) {
   const t = tickets.find(x => String(x.id) === String(ticketId));
-  if (!t) return;
+  if (!t) {
+    alert('לא נמצאה הקריאה לשליחה — נסה לרענן את הדף.');
+    return;
+  }
   openMultiWhatsAppReportModal([t.id]);
 }
 
@@ -3426,24 +3438,49 @@ function openMultiWhatsAppReportModal(preselectedIds = [], draftOverride = null)
   wmrDraftTicketOverride = draftOverride || null;
   wmrUserEditedPreview = false;
 
-  const regSel = document.getElementById('wmrRegionFilter');
-  const stSel = document.getElementById('wmrStatusFilter');
-  const searchInp = document.getElementById('wmrSearchInput');
-
-  if (regSel) {
-    const regions = getAllRegions();
-    regSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
-      regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
-    regSel.value = 'ALL';
-  }
-  if (stSel) stSel.value = 'ALL';
-  if (searchInp) searchInp.value = '';
-
   const modal = document.getElementById('waMultiReportModal');
-  if (modal) modal.classList.remove('hidden');
-  onWmrRegionChange(false);
-  renderMultiWhatsAppTicketsList();
-  refreshMultiWaMessagePreview(true);
+  if (!modal) {
+    // Fallback if cached HTML lacks modal: open WhatsApp directly with the selected ticket(s)
+    const fallbackTickets = tickets
+      .filter(t => wmrSelectedIds.has(t.id))
+      .map(getEffectiveTicketForMultiWa);
+    if (fallbackTickets.length) {
+      openWhatsAppUrlSafe(buildMultiTicketsWhatsAppMessage(fallbackTickets));
+    }
+    return;
+  }
+
+  modal.classList.remove('hidden');
+  modal.style.display = 'flex';
+
+  try {
+    const regSel = document.getElementById('wmrRegionFilter');
+    const stSel = document.getElementById('wmrStatusFilter');
+    const searchInp = document.getElementById('wmrSearchInput');
+
+    if (regSel) {
+      const regions = getAllRegions();
+      regSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+        regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+      regSel.value = 'ALL';
+    }
+    if (stSel) stSel.value = 'ALL';
+    if (searchInp) searchInp.value = '';
+
+    onWmrRegionChange(false);
+    renderMultiWhatsAppTicketsList();
+    refreshMultiWaMessagePreview(true);
+  } catch (err) {
+    console.error('openMultiWhatsAppReportModal error:', err);
+    const fallbackTickets = tickets
+      .filter(t => wmrSelectedIds.has(t.id))
+      .map(getEffectiveTicketForMultiWa);
+    const previewEl = document.getElementById('wmrMessagePreview');
+    if (fallbackTickets.length) {
+      const msg = buildWhatsAppSummaryMessage(fallbackTickets[0]);
+      if (previewEl) previewEl.value = msg;
+    }
+  }
 }
 
 function openMultiWhatsAppReportForGarden(gardenId, fallbackLabel = '') {
@@ -3463,7 +3500,11 @@ function openMultiWhatsAppReportForGarden(gardenId, fallbackLabel = '') {
 }
 
 function closeMultiWhatsAppReportModal() {
-  document.getElementById('waMultiReportModal').classList.add('hidden');
+  const modal = document.getElementById('waMultiReportModal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.style.display = '';
+  }
   wmrDraftTicketOverride = null;
   flushPendingSyncIfIdle();
 }
@@ -3474,7 +3515,7 @@ function onWmrRegionChange(shouldRender = true) {
   if (!gSel) return;
   const list = (regVal === 'ALL' ? gardensList : gardensList.filter(g => g.region === regVal))
     .slice()
-    .sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
+    .sort((a, b) => String(gardenDisplayTitle(a) || '').localeCompare(String(gardenDisplayTitle(b) || ''), 'he'));
   gSel.innerHTML = `<option value="ALL">כל המוסדות (${list.length})</option>` +
     list.map(g => `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('');
   if (shouldRender) renderMultiWhatsAppTicketsList();

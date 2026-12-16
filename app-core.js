@@ -1203,7 +1203,7 @@ function normalizeManager(item, idx = 0) {
 
 function gardenDisplayTitle(g) {
   if (!g) return '';
-  return stripTownSuffix(g.name, g.town) || g.name;
+  return stripTownSuffix(g.name, g.town) || String(g.name || '');
 }
 
 function parseTicketKindergartenField(raw) {
