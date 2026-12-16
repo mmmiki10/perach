@@ -1392,20 +1392,92 @@ function onTeacherRegionFilterChange() {
   renderTeacherView();
 }
 
+function setTeacherStatusFilter(filter) {
+  teacherStatusFilter = filter;
+  ['all', 'active', 'open', 'inprog', 'waiting', 'done'].forEach(f => {
+    const btn = document.getElementById('tcf-' + f);
+    if (!btn) return;
+    if (f === filter) {
+      btn.className = 'px-3 py-1.5 rounded-full text-xs font-bold bg-teal-700 text-white shadow-sm whitespace-nowrap';
+    } else {
+      btn.className = 'px-3 py-1.5 rounded-full text-xs font-bold bg-white text-slate-600 border border-slate-200 whitespace-nowrap';
+    }
+  });
+  if ((filter === 'all' || filter === 'done') && !archiveLoaded && !archiveLoading) {
+    ensureArchiveLoaded(true);
+  }
+  renderTeacherView();
+}
+
+function matchesTeacherStatusFilter(t) {
+  if (teacherStatusFilter === 'all') return true;
+  if (teacherStatusFilter === 'active') return t.status !== 'טופלה';
+  if (teacherStatusFilter === 'open') return t.status === 'פתוחה';
+  if (teacherStatusFilter === 'inprog') return t.status === 'בטיפול';
+  if (teacherStatusFilter === 'waiting') return t.status === 'ממתין לחלק';
+  if (teacherStatusFilter === 'done') return t.status === 'טופלה';
+  return true;
+}
+
 function renderTeacherView() {
   const container = document.getElementById('teacherGardensList');
   if (!container) return;
 
+  if (!archiveLoaded && !archiveLoading && (teacherStatusFilter === 'all' || teacherStatusFilter === 'done')) {
+    ensureArchiveLoaded(false);
+  }
+
   const regFilter = document.getElementById('teacherRegionFilter')?.value || 'ALL';
   const townFilter = document.getElementById('teacherTownFilter')?.value || 'ALL';
   const q = (document.getElementById('teacherSearchInput')?.value || '').trim().toLowerCase();
+  const hasSearchFilter = Boolean(q);
+
+  // Pre-index all tickets by garden ID (and fallback label) so rendering is instant
+  const ticketsByGardenId = new Map();
+  const ticketsByLabel = new Map();
+  for (let i = 0; i < tickets.length; i++) {
+    const t = tickets[i];
+    const ctx = resolveTicketContext(t);
+    if (ctx.garden && ctx.garden.id) {
+      let arr = ticketsByGardenId.get(ctx.garden.id);
+      if (!arr) { arr = []; ticketsByGardenId.set(ctx.garden.id, arr); }
+      arr.push(t);
+    } else {
+      const k = t.kindergarten || ctx.displayName || '';
+      let arr = ticketsByLabel.get(k);
+      if (!arr) { arr = []; ticketsByLabel.set(k, arr); }
+      arr.push(t);
+    }
+  }
+
+  const getTicketsForGarden = (g) => {
+    const byId = ticketsByGardenId.get(g.id) || [];
+    const byKey = ticketsByLabel.get(gardenTicketKey(g)) || [];
+    const byDisp = ticketsByLabel.get(gardenDisplayTitle(g)) || [];
+    if (!byKey.length && !byDisp.length) return byId;
+    const seen = new Set(byId.map(x => x.id));
+    const merged = [...byId];
+    [...byKey, ...byDisp].forEach(x => {
+      if (!seen.has(x.id)) { seen.add(x.id); merged.push(x); }
+    });
+    return merged;
+  };
 
   const matchingGardens = gardensList.filter(g => {
     if (regFilter !== 'ALL' && g.region !== regFilter) return false;
     if (townFilter !== 'ALL' && g.town !== townFilter) return false;
+    const gAllTickets = getTicketsForGarden(g);
+    const gStatusTickets = gAllTickets.filter(matchesTeacherStatusFilter);
+
+    // If a specific status filter (not 'all') is active, show only institutions that have matching tickets
+    if (teacherStatusFilter !== 'all' && gStatusTickets.length === 0) return false;
+
     if (q) {
-      const hay = `${g.name || ''} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      const gardenMatch = `${g.name || ''} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase().includes(q);
+      const ticketMatch = gStatusTickets.some(t =>
+        `${t.title || ''} ${t.description || ''} ${t.notes || ''} ${t.id || ''}`.toLowerCase().includes(q)
+      );
+      if (!gardenMatch && !ticketMatch) return false;
     }
     return true;
   });
@@ -1414,96 +1486,202 @@ function renderTeacherView() {
     container.innerHTML = `
       <div class="bg-white rounded-2xl p-6 text-center card-shadow border border-slate-200/80 space-y-3">
         <div class="text-3xl">🏫</div>
-        <div class="text-sm font-extrabold text-slate-800">לא נמצא מוסד תואם לחיפוש</div>
+        <div class="text-sm font-extrabold text-slate-800">לא נמצאו מוסדות או קריאות בסינון זה</div>
         <button type="button" onclick="openNewTicketModal()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm">
-          + פתיחת קריאה והקלדת שם מוסד
+          + פתיחת קריאת תחזוקה חדשה
         </button>
       </div>
     `;
     return;
   }
 
-  // Group by Region -> Town so teacher easily locates her kindergarten and opens tickets
+  // Group by Region -> Town -> Institutions (all collapsed by default, click to expand)
   const regionMap = new Map();
   matchingGardens.forEach(g => {
     const reg = g.region || 'כללי';
     const town = g.town || 'כללי';
-    if (!regionMap.has(reg)) regionMap.set(reg, new Map());
-    const tMap = regionMap.get(reg);
-    if (!tMap.has(town)) tMap.set(town, []);
-    tMap.get(town).push(g);
+    const gAllTickets = getTicketsForGarden(g);
+    let gTickets = gAllTickets.filter(matchesTeacherStatusFilter);
+    if (q) {
+      const gardenDirectMatch = `${g.name || ''} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase().includes(q);
+      if (!gardenDirectMatch) {
+        gTickets = gTickets.filter(t => `${t.title || ''} ${t.description || ''} ${t.notes || ''} ${t.id || ''}`.toLowerCase().includes(q));
+      }
+    }
+
+    if (!regionMap.has(reg)) {
+      regionMap.set(reg, { region: reg, towns: new Map(), gardensCount: 0, activeCount: 0, inProgCount: 0, doneCount: 0, totalCount: 0 });
+    }
+    const rNode = regionMap.get(reg);
+    if (!rNode.towns.has(town)) {
+      rNode.towns.set(town, { town, gardens: [], activeCount: 0, inProgCount: 0, doneCount: 0, totalCount: 0 });
+    }
+    const tNode = rNode.towns.get(town);
+
+    const gActive = gTickets.filter(t => t.status !== 'טופלה').length;
+    const gInProg = gTickets.filter(t => t.status === 'בטיפול').length;
+    const gDone = gTickets.filter(t => t.status === 'טופלה').length;
+
+    rNode.gardensCount++;
+    rNode.activeCount += gActive;
+    rNode.inProgCount += gInProg;
+    rNode.doneCount += gDone;
+    rNode.totalCount += gTickets.length;
+
+    tNode.gardens.push({ g, tickets: gTickets, activeCount: gActive, inProgCount: gInProg, doneCount: gDone });
+    tNode.activeCount += gActive;
+    tNode.inProgCount += gInProg;
+    tNode.doneCount += gDone;
+    tNode.totalCount += gTickets.length;
   });
 
   let html = '';
-  regionMap.forEach((tMap, regName) => {
+  regionMap.forEach((rNode) => {
+    const regName = rNode.region;
+    const rCollapsed = hasSearchFilter ? false : isRegionCollapsed(regName);
+
     html += `
       <div class="bg-slate-200/70 rounded-2xl p-2.5 border border-slate-300/80 space-y-2.5">
-        <div class="bg-teal-900 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-between">
-          <span>🗺️ אזור ${escapeHtml(regName)}</span>
-          <span class="text-[11px] bg-white/15 px-2 py-0.5 rounded-full">${Array.from(tMap.values()).reduce((acc, arr) => acc + arr.length, 0)} גנים</span>
+        <div onclick="toggleRegionCollapse('${escapeAttr(regName)}')" class="bg-teal-900 text-white px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-between gap-2 cursor-pointer select-none shadow-sm">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span>🗺️ אזור ${escapeHtml(regName)}</span>
+            <span class="text-[11px] bg-white/15 px-2 py-0.5 rounded-full font-bold">${rNode.gardensCount} מוסדות</span>
+          </div>
+          <div class="flex items-center gap-1.5 text-[11px] font-extrabold shrink-0">
+            ${rNode.activeCount > 0 ? `<span class="bg-amber-400 text-slate-950 px-2 py-0.5 rounded-md">${rNode.activeCount} פעילות</span>` : ''}
+            ${rNode.doneCount > 0 ? `<span class="bg-emerald-500/30 border border-emerald-300/40 text-emerald-100 px-2 py-0.5 rounded-md">${rNode.doneCount} סגורות</span>` : ''}
+            <span class="mr-0.5">${rCollapsed ? '◀' : '▼'}</span>
+          </div>
         </div>
     `;
 
-    tMap.forEach((gardensInTown, townName) => {
-      html += `
-        <div class="space-y-2">
-          <div class="bg-white/95 border border-slate-300/80 px-3 py-1.5 rounded-xl text-xs font-extrabold text-slate-800 flex items-center justify-between">
-            <span>📍 ${escapeHtml(townName)}</span>
-            <span class="text-[11px] text-slate-500">${gardensInTown.length} גנים</span>
-          </div>
-      `;
-
-      gardensInTown.sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he')).forEach(g => {
-        const label = gardenDisplayTitle(g);
-        const openForGarden = tickets.filter(t => {
-          if (t.status === 'טופלה') return false;
-          const ctx = resolveTicketContext(t);
-          if (ctx.garden) return ctx.garden.id === g.id;
-          return t.kindergarten === gardenTicketKey(g) || t.kindergarten === label;
-        });
+    if (!rCollapsed) {
+      rNode.towns.forEach((tNode) => {
+        const townName = tNode.town;
+        const townKey = regName + '::' + townName;
+        const tCollapsed = hasSearchFilter ? false : isTownCollapsed(townKey);
 
         html += `
-          <div class="bg-white rounded-2xl p-3.5 card-shadow border border-slate-200/90 space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-sm sm:text-base font-extrabold text-slate-900">🏫 ${escapeHtml(label)}</span>
-                  ${gardenAddressBadgeHtml(g, g.town)}
-                  ${openForGarden.length > 0
-                    ? `<span class="text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-full">${openForGarden.length} קריאות פתוחות</span>`
-                    : `<span class="text-[11px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">אין קריאות פתוחות</span>`
-                  }
-                </div>
+          <div class="space-y-2">
+            <div onclick="toggleTownCollapse('${escapeAttr(townKey)}')" class="bg-white/95 border border-slate-300/80 px-3 py-2 rounded-xl text-xs font-extrabold text-slate-800 flex items-center justify-between gap-2 cursor-pointer select-none">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span>📍 ${escapeHtml(townName)}</span>
+                <span class="text-[11px] font-bold text-slate-500">(${tNode.gardens.length} מוסדות)</span>
               </div>
-              <button type="button" onclick="openNewTicketForGarden('${escapeAttr(g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town)}', '${escapeAttr(g.region)}')" class="shrink-0 bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1 transition">
-                <span class="text-base leading-none">+</span>
-                <span>פתיחת קריאה</span>
-              </button>
+              <div class="flex items-center gap-1.5 text-[11px] font-bold shrink-0">
+                ${tNode.activeCount > 0 ? `<span class="text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">${tNode.activeCount} פעילות</span>` : ''}
+                ${tNode.doneCount > 0 ? `<span class="text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">${tNode.doneCount} סגורות</span>` : ''}
+                <span class="text-teal-800">${tCollapsed ? '◀' : '▼'}</span>
+              </div>
             </div>
+        `;
 
-            ${openForGarden.length > 0 ? `
-              <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70 space-y-1">
-                <div class="text-[11px] font-bold text-slate-500">קריאות שכבר נפתחו בגן זה:</div>
-                ${openForGarden.map(ot => `
-                  <div class="flex items-center justify-between gap-2 text-xs py-0.5">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      ${ot.photo_before ? `<img onclick="openLightbox('${ot.photo_before}')" src="${ot.photo_before}" class="w-7 h-7 shrink-0 object-cover rounded-md border border-slate-300 cursor-pointer" title="צפה בתמונת התקלה" />` : ''}
-                      <span class="font-bold text-slate-800 truncate">• ${escapeHtml(ot.title)}</span>
+        if (!tCollapsed) {
+          tNode.gardens
+            .sort((a, b) => {
+              if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount;
+              if (b.tickets.length !== a.tickets.length) return b.tickets.length - a.tickets.length;
+              return gardenDisplayTitle(a.g).localeCompare(gardenDisplayTitle(b.g), 'he');
+            })
+            .forEach(({ g, tickets: gTickets, activeCount, inProgCount, doneCount }) => {
+              const label = gardenDisplayTitle(g);
+              const gardenCollapseKey = townKey + '::' + g.id;
+              const gCollapsed = hasSearchFilter ? false : isGardenCollapsed(gardenCollapseKey);
+              const sortedTickets = sortTicketsByMode(gTickets, 'priority_desc');
+
+              html += `
+                <div class="bg-white rounded-2xl ${gCollapsed ? 'p-3' : 'p-3.5 space-y-2.5'} card-shadow border border-slate-200/90">
+                  <div onclick="toggleGardenCollapse('${escapeAttr(gardenCollapseKey)}')" class="flex items-center justify-between gap-2 cursor-pointer select-none ${gCollapsed ? '' : 'pb-2.5 border-b border-slate-100'}">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-sm sm:text-base font-extrabold text-slate-900">🏫 ${escapeHtml(label)}</span>
+                        ${gardenAddressBadgeHtml(g, g.town)}
+                      </div>
+                      <div class="flex items-center gap-1.5 flex-wrap mt-1">
+                        ${activeCount > 0
+                          ? `<span class="text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-full">${activeCount} פעילות${inProgCount > 0 ? ` (${inProgCount} בטיפול)` : ''}</span>`
+                          : ''
+                        }
+                        ${doneCount > 0
+                          ? `<span class="text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">✅ ${doneCount} סגורות</span>`
+                          : ''
+                        }
+                        ${(activeCount === 0 && doneCount === 0)
+                          ? `<span class="text-[11px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">אין קריאות</span>`
+                          : ''
+                        }
+                      </div>
                     </div>
+
                     <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" onclick="openTransferTicketModal('${ot.id}')" title="העבר קריאה למוסד אחר" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
-                      ${statusBadge(ot.status)}
+                      <button type="button" onclick="event.stopPropagation(); openNewTicketForGarden('${escapeAttr(g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town)}', '${escapeAttr(g.region)}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-sm flex items-center gap-1 transition">
+                        <span class="text-base leading-none">+</span>
+                        <span>קריאה</span>
+                      </button>
+                      <span class="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-teal-900 font-extrabold text-xs">${gCollapsed ? '◀' : '▼'}</span>
                     </div>
                   </div>
-                `).join('')}
-              </div>
-            ` : ''}
-          </div>
-        `;
-      });
+              `;
 
-      html += `</div>`;
-    });
+              if (!gCollapsed) {
+                if (sortedTickets.length > 0) {
+                  html += `
+                    <div class="space-y-2">
+                      ${sortedTickets.map(ot => {
+                        const isDone = ot.status === 'טופלה';
+                        const matsHtml = (ot.materials && ot.materials.length)
+                          ? `<div class="flex flex-wrap gap-1 mt-1.5">${ot.materials.map(m => `<span class="text-[11px] ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300 font-extrabold' : 'bg-white text-slate-700 border border-slate-200 font-medium'} px-2 py-0.5 rounded-md">🔩 ${escapeHtml(m)}</span>`).join('')}</div>`
+                          : '';
+                        const photosHtml = (ot.photo_before || ot.photo_after)
+                          ? `<div class="flex gap-2 mt-2">
+                              ${ot.photo_before ? `<img onclick="openLightbox('${ot.photo_before}')" src="${ot.photo_before}" class="w-12 h-12 object-cover rounded-lg border border-slate-300 cursor-pointer" title="תמונת לפני" />` : ''}
+                              ${ot.photo_after ? `<img onclick="openLightbox('${ot.photo_after}')" src="${ot.photo_after}" class="w-12 h-12 object-cover rounded-lg border-2 border-emerald-500 cursor-pointer" title="תמונת אחרי" />` : ''}
+                            </div>`
+                          : '';
+
+                        return `
+                          <div class="rounded-xl p-3 border ${isDone ? 'bg-emerald-50/40 border-emerald-200/80' : 'bg-slate-50/90 border-slate-200/90'}">
+                            <div class="flex items-start justify-between gap-2">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="text-[11px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200/60 px-1.5 py-0.5 rounded">${escapeHtml(ot.id)}</span>
+                                <span class="text-[11px] font-bold text-slate-600">${escapeHtml(ot.category || 'כללי')}</span>
+                                ${priorityBadge(ot.priority)}
+                              </div>
+                              ${statusBadge(ot.status)}
+                            </div>
+
+                            <div class="flex items-start justify-between gap-1.5 mt-1.5">
+                              <p class="text-sm font-extrabold text-slate-900">${escapeHtml(ot.title)}</p>
+                              <button type="button" onclick="openTransferTicketModal('${ot.id}')" title="העבר קריאה למוסד אחר" class="shrink-0 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
+                            </div>
+
+                            ${buildTicketAgeAndAuditHtml(ot)}
+                            ${ot.description ? `<p class="text-xs text-slate-600 mt-1">${escapeHtml(ot.description)}</p>` : ''}
+                            ${ot.notes ? `<div class="mt-1.5 text-[11px] bg-emerald-50 text-emerald-900 p-2 rounded-lg border border-emerald-200"><strong>סיכום ביצוע:</strong> ${escapeHtml(ot.notes)}</div>` : ''}
+                            ${matsHtml}
+                            ${photosHtml}
+                            ${ot.assigned_to && ot.assigned_to !== 'לא משויך' ? `<div class="text-[11px] font-bold text-slate-500 mt-1.5">👷 איש צוות: ${escapeHtml(ot.assigned_to)}</div>` : ''}
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  `;
+                } else {
+                  html += `
+                    <div class="bg-slate-50 rounded-xl p-3 text-center text-xs font-bold text-slate-500 border border-slate-200/70">
+                      אין קריאות במוסד זה — ניתן לפתוח קריאה חדשה בלחיצה על "+ קריאה" למעלה.
+                    </div>
+                  `;
+                }
+              }
+
+              html += `</div>`;
+            });
+        }
+
+        html += `</div>`;
+      });
+    }
 
     html += `</div>`;
   });

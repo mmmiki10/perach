@@ -103,6 +103,7 @@ let selectedTechView = 'ALL';
 let selectedManagerView = 'ALL';
 let currentRole = 'tech';
 let techFilter = 'active';
+let teacherStatusFilter = 'all';
 let showAllGardens = true;
 let techViewMode = 'grouped';
 let leadViewMode = 'grouped';
@@ -415,7 +416,7 @@ function selectGateRole(role) {
     if (role === 'manager') {
       hint.textContent = 'מנהל אזור: גישה מלאה לניהול אזורים, גנים, צוות, דוחות ושינוי קודים';
     } else if (role === 'building') {
-      hint.textContent = 'אחראית מבנה: פתיחת קריאות תחזוקה חדשות למבנה ולגן';
+      hint.textContent = 'אחראית מבנה: פתיחת קריאות חדשות ומעקב אחר כל הקריאות (פתוחות, בטיפול וסגורות)';
     } else {
       hint.textContent = 'איש שטח: צפייה בקריאות, עדכון סטטוס וסימון קריאות שטופלו';
     }
@@ -649,14 +650,14 @@ function updateEditModeUi(skipRender = false) {
     activeBanner.classList.remove('hidden');
     bannerCard.className = 'bg-sky-50 border border-sky-300 text-sky-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
     bannerIcon.textContent = '🏫';
-    bannerText.textContent = 'מחוברת כאחראית מבנה — פתיחת קריאות תחזוקה חדשות בלבד';
+    bannerText.textContent = 'מחוברת כאחראית מבנה — פתיחה ומעקב אחר כל הקריאות (פתוחות, בטיפול וסגורות)';
     elevateBtn.classList.add('hidden');
     changePinBtn.classList.add('hidden');
     if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
     if (menuRoleIcon) menuRoleIcon.textContent = '🏫';
     if (menuRoleTitle) menuRoleTitle.textContent = 'אחראית מבנה';
-    if (menuRoleSub) menuRoleSub.textContent = 'פתיחת קריאות תחזוקה חדשות';
+    if (menuRoleSub) menuRoleSub.textContent = 'פתיחת קריאות ומעקב אחר כל הקריאות';
     if (menuManagerSection) menuManagerSection.classList.add('hidden');
     if (menuDailyRouteBtn) menuDailyRouteBtn.classList.add('hidden');
     if (menuShoppingBtn) menuShoppingBtn.classList.add('hidden');
@@ -673,6 +674,9 @@ function updateEditModeUi(skipRender = false) {
     if (leadView) leadView.classList.add('hidden');
     if (adminView) adminView.classList.add('hidden');
     if (teacherView) teacherView.classList.remove('hidden');
+    if (!archiveLoaded && !archiveLoading) {
+      ensureArchiveLoaded(false);
+    }
   } else {
     activeBanner.classList.remove('hidden');
     bannerCard.className = 'bg-slate-100 border border-slate-300 text-slate-900 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
@@ -787,7 +791,7 @@ function selectUnlockTarget(target) {
       ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
       : 'py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70';
     infoBox.className = 'bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 text-[11px] font-bold text-sky-950 text-center';
-    infoBox.textContent = 'אחראית מבנה: מיועד לפתיחת קריאות תחזוקה חדשות בלבד';
+    infoBox.textContent = 'אחראית מבנה: פתיחת קריאות חדשות וצפייה בכל הקריאות (פתוחות, בטיפול וסגורות)';
   } else {
     mgrTab.className = unlockTargetLocked
       ? 'py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 text-slate-400 opacity-50 cursor-not-allowed'
@@ -2210,12 +2214,13 @@ async function syncFromCloud(seedIfEmpty = false) {
     const prevFingerprint = (!seedIfEmpty && hasCompletedInitialCloudSync) ? computeLightStateFingerprint() : '';
 
     // Lazy archive loading: fetch ONLY active tickets during regular sync, plus lightweight closed count
-    const shouldFetchFull = archiveLoaded && (
+    // In Building Manager (teacher) mode always fetch all tickets so open, in-progress and closed tickets are visible immediately
+    const shouldFetchFull = (editMode === 'teacher') || (archiveLoaded && (
       seedIfEmpty ||
       currentRole === 'admin' ||
       techFilter === 'done' || techFilter === 'all' ||
       (document.getElementById('leadStatusFilter')?.value === 'טופלה' || document.getElementById('leadStatusFilter')?.value === 'ALL')
-    );
+    ));
 
     const queries = [
       shouldFetchFull

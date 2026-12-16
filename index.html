@@ -293,13 +293,13 @@
   <!-- Main Content Container -->
   <main class="max-w-4xl mx-auto px-4 pt-4">
 
-    <!-- ==================== DEDICATED TEACHER VIEW: NEW TICKETS ONLY ==================== -->
+    <!-- ==================== DEDICATED BUILDING MANAGER VIEW ==================== -->
     <section id="view-teacher" class="hidden space-y-3.5">
       <div class="bg-gradient-to-l from-sky-800 to-teal-700 text-white rounded-2xl p-4 shadow-md space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <h2 class="text-base sm:text-lg font-extrabold leading-tight">🏫 פתיחת קריאת תחזוקה חדשה</h2>
-            <p class="text-xs text-sky-100 mt-1 leading-relaxed">בחר מוסד מהרשימה למטה או לחץ לפתיחת קריאה חדשה — הקריאה תועבר אוטומטית למנהל האזור</p>
+            <h2 class="text-base sm:text-lg font-extrabold leading-tight">🏫 מוקד אחראית מבנה • קריאות ומעקב</h2>
+            <p class="text-xs text-sky-100 mt-1 leading-relaxed">לחץ על אזור ← יישוב ← מוסד כדי לראות את כל הקריאות (פתוחות, בטיפול וסגורות) או לפתוח קריאה חדשה</p>
           </div>
         </div>
         <button type="button" onclick="openNewTicketModal()" class="w-full bg-white hover:bg-sky-50 active:scale-[0.99] text-teal-950 font-extrabold text-sm py-3 px-4 rounded-xl shadow-sm flex items-center justify-center gap-2 transition">
@@ -319,7 +319,17 @@
             <select id="teacherTownFilter" onchange="renderTeacherView()" class="w-full bg-slate-100 border border-slate-300 text-slate-900 text-xs font-bold rounded-xl px-2.5 py-2 outline-none"></select>
           </div>
         </div>
-        <input id="teacherSearchInput" oninput="debounceUi('teacherSearch', renderTeacherView)" placeholder="🔍 חיפוש מהיר לפי שם מוסד, כתובת או יישוב..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-600" />
+        <input id="teacherSearchInput" oninput="debounceUi('teacherSearch', renderTeacherView)" placeholder="🔍 חיפוש מהיר לפי שם מוסד, כתובת, יישוב או תקלה..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-600" />
+      </div>
+
+      <!-- Status Filter Row for Building Manager -->
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <button type="button" onclick="setTeacherStatusFilter('all')" id="tcf-all" class="px-3 py-1.5 rounded-full text-xs font-bold bg-teal-700 text-white shadow-sm whitespace-nowrap">📋 הכל (כולל סגורות)</button>
+        <button type="button" onclick="setTeacherStatusFilter('active')" id="tcf-active" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-slate-600 border border-slate-200 whitespace-nowrap">🔥 פעילות בלבד</button>
+        <button type="button" onclick="setTeacherStatusFilter('open')" id="tcf-open" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-slate-600 border border-slate-200 whitespace-nowrap">⏳ פתוחות</button>
+        <button type="button" onclick="setTeacherStatusFilter('inprog')" id="tcf-inprog" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-slate-600 border border-slate-200 whitespace-nowrap">🔧 בטיפול</button>
+        <button type="button" onclick="setTeacherStatusFilter('waiting')" id="tcf-waiting" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-slate-600 border border-slate-200 whitespace-nowrap">📦 ממתינות לחלק</button>
+        <button type="button" onclick="setTeacherStatusFilter('done')" id="tcf-done" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-slate-600 border border-slate-200 whitespace-nowrap">✅ סגורות (טופלו)</button>
       </div>
 
       <div id="teacherGardensList" class="space-y-3"></div>
@@ -1850,8 +1860,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v16"></script>
-  <script src="app-features.js?v=perach-split-v16"></script>
+  <script src="app-core.js?v=perach-split-v17"></script>
+  <script src="app-features.js?v=perach-split-v17"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-20 left-4 right-4 z-[60] max-w-lg mx-auto">
