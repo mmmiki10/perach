@@ -1722,7 +1722,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 23)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 24)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -1755,8 +1755,8 @@ NOTIFY pgrst, 'reload schema';</pre>
       <div class="space-y-1.5">
         <div class="text-[11px] font-extrabold text-slate-400 px-1">כלים ופעולות שטח</div>
         <div class="grid grid-cols-1 gap-2">
-          <button type="button" id="menuDailyRouteBtn" onclick="closeAppMenuModal(); openDailyRouteModal();" class="w-full bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-950 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs font-extrabold transition">
-            <span class="flex items-center gap-2"><span class="text-base">🚐</span><span>הסבב של היום (מסלול יומי)</span></span>
+          <button type="button" id="menuDailyRouteBtn" onclick="closeAppMenuModal(); openDailyRouteModal('route');" class="w-full bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-950 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs font-extrabold transition">
+            <span class="flex items-center gap-2"><span class="text-base">🚐</span><span>הסבב של היום + צ׳ק-ליסט העמסה</span></span>
             <span id="menuDailyRouteBadge" class="bg-teal-700 text-white text-[11px] px-2 py-0.5 rounded-full">0</span>
           </button>
 
@@ -1820,23 +1820,44 @@ NOTIFY pgrst, 'reload schema';</pre>
     </div>
   </div>
 
-  <!-- ==================== MODAL: DAILY ROUTE ("הסבב של היום") ==================== -->
+  <!-- ==================== MODAL: DAILY ROUTE & TRUCK LOADING CHECKLIST ("הסבב של היום") ==================== -->
   <div id="dailyRouteModal" onclick="if(event.target===this) closeDailyRouteModal()" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white w-full max-w-xl rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[93vh] flex flex-col">
+    <div class="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[94vh] flex flex-col">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
         <div class="flex items-center gap-2.5">
           <span class="w-10 h-10 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center text-xl">🚐</span>
           <div>
-            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">הסבב של היום</h3>
-            <p id="dailyRouteSubtitle" class="text-[11px] text-slate-500">תכנון מסלול יומי וניווט רציף בין מוסדות</p>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">הסבב של היום • מסלול והעמסה</h3>
+            <p id="dailyRouteSubtitle" class="text-[11px] text-slate-500">תכנון מסלול יומי, ניווט רציף וצ׳ק-ליסט העמסה לרכב</p>
           </div>
         </div>
         <button type="button" onclick="closeDailyRouteModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
       </div>
 
-      <div class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+      <!-- 3 Sub-Tabs: Route Stops | Truck Loading Checklist | Smart Materials Dictionary -->
+      <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl mt-3 text-[11px] sm:text-xs font-extrabold shrink-0">
+        <button type="button" onclick="switchDailyRouteTab('route')" id="drtab-route" class="py-2 px-1.5 rounded-lg bg-teal-700 text-white shadow-sm flex items-center justify-center gap-1 transition">
+          <span>🚐</span>
+          <span>מסלול ותחנות</span>
+        </button>
+        <button type="button" onclick="switchDailyRouteTab('checklist')" id="drtab-checklist" class="py-2 px-1.5 rounded-lg text-slate-600 hover:bg-white/70 flex items-center justify-center gap-1 transition">
+          <span>📦</span>
+          <span>העמסה לרכב</span>
+          <span id="drChecklistTabBadge" class="text-[10px] bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded-full">0</span>
+        </button>
+        <button type="button" onclick="switchDailyRouteTab('dict')" id="drtab-dict" class="py-2 px-1.5 rounded-lg text-slate-600 hover:bg-white/70 flex items-center justify-center gap-1 transition">
+          <span>⚙️</span>
+          <span>מילון חומרים</span>
+        </button>
+      </div>
+
+      <!-- PANEL 1: ROUTE & STOPS -->
+      <div id="drpanel-route" class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
         <!-- Next Stop Waze Hero Banner -->
         <div id="dailyRouteNextStopBox"></div>
+
+        <!-- Quick Truck Load Preview Strip -->
+        <div id="dailyRouteLoadPreviewStrip"></div>
 
         <!-- Quick Add Institution to Today's Route -->
         <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center gap-2">
@@ -1848,8 +1869,83 @@ NOTIFY pgrst, 'reload schema';</pre>
         <div id="dailyRouteStopsList" class="space-y-2.5"></div>
       </div>
 
+      <!-- PANEL 2: SMART TRUCK LOADING CHECKLIST -->
+      <div id="drpanel-checklist" class="hidden mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <!-- Loading Progress & Action Buttons -->
+        <div id="truckLoadProgressCard" class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-extrabold text-slate-900">📦 מוכנות רכב ליציאה לסבב</div>
+              <div id="truckLoadSummaryText" class="text-[11px] text-slate-600 font-semibold">מחושב אוטומטית מהתחנות שבסבב</div>
+            </div>
+            <span id="truckLoadCounterBadge" class="text-xs font-extrabold bg-teal-100 text-teal-900 border border-teal-300 px-2.5 py-1 rounded-full">0 / 0</span>
+          </div>
+          <div class="w-full bg-slate-200 h-2.5 rounded-full overflow-hidden">
+            <div id="truckLoadProgressBar" class="bg-emerald-600 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-0.5">
+            <button type="button" onclick="shareTruckChecklistWhatsApp()" class="flex-1 min-w-[140px] bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold py-2 px-3 rounded-xl shadow-xs flex items-center justify-center gap-1 transition">
+              <span>💬</span>
+              <span>שלח רשימה לוואטסאפ</span>
+            </button>
+            <button type="button" id="truckLoadCopyBtn" onclick="copyTruckChecklistWhatsApp()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold py-2 px-3 rounded-xl transition">
+              📋 העתק
+            </button>
+            <button type="button" onclick="resetTruckChecklistChecks()" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="אפס את כל סימוני ההעמסה">
+              🔄 אפס
+            </button>
+          </div>
+        </div>
+
+        <!-- Add Custom Manual Item to Truck Load -->
+        <form onsubmit="addManualTruckLoadItem(event)" class="bg-white border border-slate-200 rounded-xl p-2 flex items-center gap-2">
+          <input id="truckManualItemInput" placeholder="+ הוסף פריט אישי להעמסה (למשל: סולם, רתכת, מברגה...)" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 focus:border-teal-600 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+          <button type="submit" class="shrink-0 bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-3 py-2 rounded-lg transition">+ הוסף</button>
+        </form>
+
+        <!-- Dynamic Checklist Sections Container -->
+        <div id="truckChecklistSections" class="space-y-3"></div>
+      </div>
+
+      <!-- PANEL 3: EDITABLE SMART MATERIALS DICTIONARY -->
+      <div id="drpanel-dict" class="hidden mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <div class="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 text-xs text-amber-950 leading-relaxed space-y-1">
+          <div class="font-extrabold text-amber-900">🧠 איך המילון החכם עובד?</div>
+          <p class="text-[11px] font-semibold">לכל סוג תקלה מוגדרות מילות מפתח ורשימת חומרים מומלצים להעמסה. כשיש קריאה פתוחה בסבב עם אחת המילים, החומרים שלה נכנסים אוטומטית לצ׳ק-ליסט ההעמסה ומסתנכרנים בענן לכל המכשירים.</p>
+        </div>
+
+        <!-- Add New Rule Form -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+          <div class="text-xs font-extrabold text-slate-900">+ הוספת כלל חדש למילון החומרים:</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="mdNewLabelInput" placeholder="שם הכלל (למשל: שער חשמלי / אינטרקום)" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+            <select id="mdNewCatSelect" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none">
+              <option value="אינסטלציה">💧 אינסטלציה</option>
+              <option value="חשמל">💡 חשמל</option>
+              <option value="מיזוג">❄️ מיזוג</option>
+              <option value="נגרות ואלומיניום">🚪 נגרות ואלומיניום</option>
+              <option value="מסגרות ובנייה">🔧 מסגרות ובנייה</option>
+              <option value="בטיחות וחצר">🛡️ בטיחות וחצר</option>
+              <option value="כללי">📦 כללי</option>
+            </select>
+          </div>
+          <input id="mdNewKeywordsInput" placeholder="מילות מפתח מופרדות בפסיק (למשל: אינטרקום, קודן, לחצן פתיחה)" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none" />
+          <div class="flex gap-2">
+            <input id="mdNewMaterialsInput" placeholder="חומרים להעמסה מופרדים בפסיק (למשל: ספק כוח 12V, כבל 4 גידים, איזולירבנד)" class="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none" />
+            <button type="button" onclick="addMaterialDictRule()" class="shrink-0 bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-xs transition">+ הוסף כלל</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2">
+          <input id="mdSearchInput" oninput="debounceUi('mdSearch', renderMaterialsDictionaryTab)" placeholder="🔍 חפש כלל או חומר במילון..." class="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 outline-none" />
+          <button type="button" onclick="resetMaterialsDictionaryToDefault()" class="shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-[11px] font-bold px-2.5 py-1.5 rounded-xl transition">↺ ברירת מחדל</button>
+        </div>
+
+        <div id="materialsDictionaryList" class="space-y-2.5"></div>
+      </div>
+
       <div class="flex items-center gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
-        <button type="button" onclick="clearDailyRoute()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold px-3.5 py-2.5 rounded-xl transition">🗑️ נקה סבב</button>
+        <button type="button" id="dailyRouteClearBtn" onclick="clearDailyRoute()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold px-3.5 py-2.5 rounded-xl transition">🗑️ נקה סבב</button>
         <button type="button" onclick="closeDailyRouteModal()" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-2.5 rounded-xl transition">סגור</button>
       </div>
     </div>
@@ -1894,8 +1990,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v23"></script>
-  <script src="app-features.js?v=perach-split-v23"></script>
+  <script src="app-core.js?v=perach-split-v24"></script>
+  <script src="app-features.js?v=perach-split-v24"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-20 left-4 right-4 z-[60] max-w-lg mx-auto">

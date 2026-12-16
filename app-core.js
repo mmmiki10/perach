@@ -11,6 +11,7 @@ const STORAGE_KEY_OUTBOX = 'perach_shomron_outbox_v4';
 const STORAGE_KEY_TICKET_META = 'perach_shomron_ticket_meta_v1';
 const STORAGE_KEY_HOME_REGION = 'perach_shomron_home_region_v1';
 const STORAGE_KEY_DAILY_ROUTE = 'perach_shomron_daily_route_v1';
+const STORAGE_KEY_MATERIALS_DICT = 'perach_shomron_materials_dict_v1';
 
 const STORAGE_KEY_MANAGER_PIN = 'perach_shomron_manager_pin_v5';
 const STORAGE_KEY_TEACHER_PIN = 'perach_shomron_teacher_pin_v5';
@@ -94,7 +95,8 @@ let offlineOutbox = [];
 let ticketMetaMap = {};
 let homeRegion = '';
 let homeRegionOnly = true;
-let dailyRoute = { date: '', gardenIds: [] };
+let dailyRoute = { date: '', gardenIds: [], checkedKeys: [], manualItems: [] };
+let activeDailyRouteTab = 'route';
 let archiveLoaded = false;
 let archiveLoading = false;
 let archiveClosedCount = 0;
@@ -1982,6 +1984,7 @@ function loadLocalCache() {
 
   loadHomeRegionState();
   loadDailyRouteState();
+  loadMaterialsDictionaryState();
   invalidatePerfCaches();
 }
 
@@ -1992,6 +1995,7 @@ function saveLocalCache() {
   safeSet(STORAGE_KEY_STAFF, JSON.stringify(staffList));
   safeSet(STORAGE_KEY_GARDENS, JSON.stringify(gardensList));
   safeSet(STORAGE_KEY_TICKET_META, JSON.stringify(ticketMetaMap));
+  safeSet(STORAGE_KEY_MATERIALS_DICT, JSON.stringify(materialsDictionary));
   safeSet(STORAGE_KEY_OUTBOX, JSON.stringify(offlineOutbox));
   safeSet(STORAGE_KEY_MANAGER_PIN, currentManagerPin);
   safeSet(STORAGE_KEY_TEACHER_PIN, currentTeacherPin);
@@ -2235,8 +2239,9 @@ function computeLightStateFingerprint() {
   const mSig = areaManagersList.map(m => `${m.id}|${m.name}|${m.region}`).join('~');
   const sSig = staffList.join('|');
   const tmSig = Object.keys(ticketMetaMap).length;
+  const mdSig = materialsDictionary.map(r => `${r.id}|${r.label}|${(r.keywords || []).join(',')}|${(r.materials || []).join(',')}`).join('~');
   const pSig = `${currentManagerPin}|${currentTeacherPin}|${currentTechPin}|${archiveClosedCount}`;
-  return `${tickets.length}#${tSig}##${gardensList.length}#${gSig}##${rSig}##${mSig}##${sSig}##${tmSig}##${pSig}`;
+  return `${tickets.length}#${tSig}##${gardensList.length}#${gSig}##${rSig}##${mSig}##${sSig}##${tmSig}##${mdSig}##${pSig}`;
 }
 
 async function ensureArchiveLoaded(showFeedback = false) {
@@ -2381,6 +2386,7 @@ async function syncFromCloud(seedIfEmpty = false) {
     const gardensRow = rows.find(r => r.key === 'gardens');
     const staffRow = rows.find(r => r.key === 'staff');
     const ticketMetaRow = rows.find(r => r.key === 'ticket_meta');
+    const materialsDictRow = rows.find(r => r.key === 'materials_dictionary');
     const mgrPinRow = rows.find(r => r.key === 'manager_pin_code');
     const tchPinRow = rows.find(r => r.key === 'teacher_pin_code');
     const techPinRow = rows.find(r => r.key === 'tech_pin_code');
@@ -2417,6 +2423,12 @@ async function syncFromCloud(seedIfEmpty = false) {
       Object.keys(ticketMetaRow.value).forEach(k => {
         ticketMetaMap[k] = ticketMetaRow.value[k];
       });
+    }
+
+    if (materialsDictRow && Array.isArray(materialsDictRow.value) && materialsDictRow.value.length) {
+      materialsDictionary = materialsDictRow.value.map(normalizeMaterialDictRule);
+    } else if (seedIfEmpty) {
+      upserts.push({ key: 'materials_dictionary', value: materialsDictionary, updated_at: new Date().toISOString() });
     }
 
     if (mgrPinRow && mgrPinRow.value !== null && mgrPinRow.value !== undefined && String(mgrPinRow.value).trim().length >= 4) {
@@ -3964,6 +3976,152 @@ function buildHomeRegionBarHtml() {
   `;
 }
 
+// ==================== SMART MATERIALS DICTIONARY & TRUCK LOADING CHECKLIST ====================
+const DEFAULT_MATERIALS_DICTIONARY = [
+  {
+    id: 'md-toilet',
+    category: 'אינסטלציה',
+    label: 'ניאגרה / אסלה / מיכל הדחה',
+    keywords: ['ניאגרה', 'אסלה', 'מיכל הדחה', 'מצוף', 'מושב אסלה', 'שירותים'],
+    materials: ['מצוף אוניברסלי לניאגרה', 'גומיית אטם / פעמון', 'צינור הזנה גמיש 3/8', 'סרט טפלון']
+  },
+  {
+    id: 'md-faucet',
+    category: 'אינסטלציה',
+    label: 'ברז / נזילה / כיור / סיפון',
+    keywords: ['ברז', 'נזילה', 'נזילת', 'דליפה', 'טפטוף', 'סיפון', 'כיור', 'סתימה', 'ביוב', 'ניקוז', 'ברזייה'],
+    materials: ['ברז ניל 1/2', 'סיפון שרשורי לכיור', 'מנגנון / ראש ברז', 'סיקה / סילר אטימה', 'סרט טפלון']
+  },
+  {
+    id: 'md-waterheater',
+    category: 'אינסטלציה',
+    label: 'מים חמים / מערבל / דוד',
+    keywords: ['מערבל', 'תרמוסטט', 'טרמוסטטי', 'דוד', 'מים חמים', 'אל חוזר'],
+    materials: ['מערבל מים תרמוסטטי', 'שסתום אל-חוזר', 'צינור גמיש מחוזק', 'סרט טפלון']
+  },
+  {
+    id: 'md-doorlock',
+    category: 'נגרות ואלומיניום',
+    label: 'דלת / מנעול / צילינדר / ידית',
+    keywords: ['דלת', 'מנעול', 'צילינדר', 'מפתח', 'ידית', 'משקוף', 'לשונית', 'לא ננעלת'],
+    materials: ['צילינדר + מפתחות', 'סט ידיות לדלת', 'מנעול חבוי', 'ברגים קודחים + מברגה']
+  },
+  {
+    id: 'md-fingerguard',
+    category: 'בטיחות וחצר',
+    label: 'מגן אצבעות / בטיחות דלתות',
+    keywords: ['מגן אצבעות', 'צביטת אצבעות', 'מגני אצבעות'],
+    materials: ['מגן אצבעות לדלת (פנים/חוץ)', 'ברגים קודחים + ניטים', 'דבק דו-צדדי חזק']
+  },
+  {
+    id: 'md-window',
+    category: 'נגרות ואלומיניום',
+    label: 'חלון / תריס / רשת יתושים',
+    keywords: ['חלון', 'תריס', 'רשת יתושים', 'מגביל פתיחה', 'שלבים', 'רצועת תריס'],
+    materials: ['מגביל פתיחה לחלון (בטיחות)', 'רשת יתושים + גומי הצמדה', 'רצועת תריס / תפסים', 'סיקה / סיליקון שקוף']
+  },
+  {
+    id: 'md-electric',
+    category: 'חשמל',
+    label: 'שקע / מפסק / לוח חשמל / פחת',
+    keywords: ['שקע', 'מפסק', 'חשמל', 'פחת', 'קצר', 'לוח חשמל', 'מכסה לשקע', 'כבל חשוף'],
+    materials: ['מכסה שקע מוגן ילדים', 'שקע / מפסק גוויס או על-טיח', 'מהדקי חיבור + איזולירבנד', 'טסטר + רב-מודד']
+  },
+  {
+    id: 'md-lighting',
+    category: 'חשמל',
+    label: 'תאורה / מנורה / גוף לד',
+    keywords: ['תאורה', 'מנורה', 'נורה', 'לד', 'פרוז׳קטור', 'תאורת חירום', 'פלורסנט'],
+    materials: ['גוף תאורה לד', 'נורות לד E27', 'גוף תאורת חירום', 'דיבלים וברגים + מהדקים']
+  },
+  {
+    id: 'md-ac',
+    category: 'מיזוג',
+    label: 'מזגן / שלט / ניקוז מיזוג',
+    keywords: ['מזגן', 'מיזוג', 'מזגנים', 'שלט מזגן', 'פילטר מזגן', 'טפטוף מהמזגן'],
+    materials: ['שלט אוניברסלי למזגן + סוללות', 'צינור ניקוז שרשורי למזגן', 'ספריי חיטוי וניקוי סוללה']
+  },
+  {
+    id: 'md-gate',
+    category: 'מסגרות ובנייה',
+    label: 'שער / גדר / ריתוך / ציר',
+    keywords: ['שער', 'גדר', 'ציר', 'ריתוך', 'סורג', 'בריח', 'קפיץ לשער'],
+    materials: ['ציר לשער / בריח', 'קפיץ מחזיר לשער', 'בורגי ג׳מבו ודיבלים', 'ספריי צבע / ממיר חלודה', 'רתכת + אלקטרודות']
+  },
+  {
+    id: 'md-wallpaint',
+    category: 'מסגרות ובנייה',
+    label: 'קיר / צבע / רטיבות / טיח / אריח',
+    keywords: ['קיר', 'צבע', 'קילוף', 'קילופי צבע', 'טיח', 'רטיבות', 'עובש', 'סדק', 'אריח', 'קרמיקה', 'ריצוף', 'מרצפת'],
+    materials: ['שפכטל / קלסימו + מרית', 'צבע אקרילי לבן + רולר', 'סיקה / סילר איטום', 'דבק קרמיקה / רובה']
+  },
+  {
+    id: 'md-yard',
+    category: 'בטיחות וחצר',
+    label: 'חצר / ארגז חול / הצללה / מתקן',
+    keywords: ['חצר', 'ארגז חול', 'הצללה', 'רשת צל', 'מתקן', 'דשא סינטטי', 'משטח גומי', 'בורג בולט', 'פינה חדה'],
+    materials: ['אזיקונים עבים עמידי UV', 'כבל פלדה + מהדקים לרשת צל', 'דבק לדשא סינטטי / משטח גומי', 'פקקי הגנה לברגים + שופין']
+  }
+];
+
+let materialsDictionary = [];
+
+function normalizeMaterialDictRule(r, idx = 0) {
+  return {
+    id: (r && r.id) ? String(r.id) : makeId('md' + idx),
+    category: (r && r.category) ? String(r.category).trim() : 'כללי',
+    label: (r && r.label) ? String(r.label).trim() : 'כלל תחזוקה',
+    keywords: Array.isArray(r && r.keywords)
+      ? r.keywords.map(k => String(k || '').trim()).filter(Boolean)
+      : [],
+    materials: Array.isArray(r && r.materials)
+      ? r.materials.map(m => String(m || '').trim()).filter(Boolean)
+      : []
+  };
+}
+
+function loadMaterialsDictionaryState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MATERIALS_DICT);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) {
+        materialsDictionary = parsed.map(normalizeMaterialDictRule);
+        return;
+      }
+    }
+  } catch (e) {}
+  materialsDictionary = DEFAULT_MATERIALS_DICTIONARY.map(normalizeMaterialDictRule);
+}
+
+function persistMaterialsDictionaryState() {
+  try {
+    localStorage.setItem(STORAGE_KEY_MATERIALS_DICT, JSON.stringify(materialsDictionary));
+  } catch (e) {}
+  enqueueOfflineOp({
+    type: 'upsert_directory',
+    key: 'materials_dictionary',
+    payload: [{ key: 'materials_dictionary', value: materialsDictionary, updated_at: new Date().toISOString() }]
+  });
+  saveLocalCache();
+  // Fire-and-forget cloud sync if idle
+  if (!undoCommitTimeout && navigator.onLine !== false) {
+    flushOfflineOutbox().then(ok => {
+      if (ok) setSyncState('online');
+    }).catch(() => {});
+  }
+}
+
+function getAllAvailablePresetMaterials() {
+  const set = new Set(PRESET_MATERIALS);
+  materialsDictionary.forEach(rule => {
+    (rule.materials || []).forEach(m => {
+      if (m) set.add(m);
+    });
+  });
+  return Array.from(set);
+}
+
 // ==================== DAILY ROUTE ("הסבב של היום") ====================
 function getTodayIsoDateKey() {
   const d = new Date();
@@ -3980,15 +4138,23 @@ function loadDailyRouteState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.gardenIds)) {
-        dailyRoute = { date: parsed.date || today, gardenIds: parsed.gardenIds };
+        const isSameDay = (parsed.date === today);
+        dailyRoute = {
+          date: parsed.date || today,
+          gardenIds: parsed.gardenIds,
+          checkedKeys: (isSameDay && Array.isArray(parsed.checkedKeys)) ? parsed.checkedKeys : [],
+          manualItems: Array.isArray(parsed.manualItems) ? parsed.manualItems : []
+        };
         return;
       }
     }
   } catch (e) {}
-  dailyRoute = { date: today, gardenIds: [] };
+  dailyRoute = { date: today, gardenIds: [], checkedKeys: [], manualItems: [] };
 }
 
 function saveDailyRouteState() {
+  if (!Array.isArray(dailyRoute.checkedKeys)) dailyRoute.checkedKeys = [];
+  if (!Array.isArray(dailyRoute.manualItems)) dailyRoute.manualItems = [];
   try {
     localStorage.setItem(STORAGE_KEY_DAILY_ROUTE, JSON.stringify(dailyRoute));
   } catch (e) {}
@@ -4027,8 +4193,48 @@ function toggleGardenInDailyRoute(gardenId) {
   }
 }
 
-function openDailyRouteModal() {
+function switchDailyRouteTab(tab) {
+  activeDailyRouteTab = tab;
+  const tabs = ['route', 'checklist', 'dict'];
+  tabs.forEach(t => {
+    const btn = document.getElementById('drtab-' + t);
+    const panel = document.getElementById('drpanel-' + t);
+    if (!btn || !panel) return;
+    if (t === tab) {
+      btn.className = 'py-2 px-1.5 rounded-lg bg-teal-700 text-white shadow-sm flex items-center justify-center gap-1 transition';
+      panel.classList.remove('hidden');
+    } else {
+      btn.className = 'py-2 px-1.5 rounded-lg text-slate-600 hover:bg-white/70 flex items-center justify-center gap-1 transition';
+      panel.classList.add('hidden');
+    }
+  });
+
+  const clearBtn = document.getElementById('dailyRouteClearBtn');
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', tab !== 'route');
+  }
+
+  if (tab === 'checklist') {
+    if (!archiveLoaded && !archiveLoading) {
+      ensureArchiveLoaded(false).then(() => {
+        const m = document.getElementById('dailyRouteModal');
+        if (m && !m.classList.contains('hidden') && activeDailyRouteTab === 'checklist') {
+          renderTruckLoadingChecklist();
+        }
+      });
+    }
+    renderTruckLoadingChecklist();
+  } else if (tab === 'dict') {
+    renderMaterialsDictionaryTab();
+  } else {
+    renderDailyRouteModal();
+  }
+}
+
+function openDailyRouteModal(defaultTab = 'route') {
   renderDailyRouteModal();
+  renderTruckLoadingChecklist();
+  switchDailyRouteTab(defaultTab);
   document.getElementById('dailyRouteModal')?.classList.remove('hidden');
 }
 
@@ -4052,6 +4258,7 @@ function removeDailyRouteStop(gardenId) {
   dailyRoute.gardenIds = (dailyRoute.gardenIds || []).filter(id => id !== gardenId);
   saveDailyRouteState();
   renderDailyRouteModal();
+  renderTruckLoadingChecklist();
   renderAll();
 }
 
@@ -4063,16 +4270,57 @@ function addSelectedGardenToDailyRoute() {
     dailyRoute.gardenIds.push(sel.value);
     saveDailyRouteState();
     renderDailyRouteModal();
+    renderTruckLoadingChecklist();
     renderAll();
   }
+}
+
+function autoPopulateDailyRouteFromActiveTickets() {
+  const activeTickets = tickets.filter(t => t.status !== 'טופלה');
+  if (!activeTickets.length) {
+    alert('אין קריאות פתוחות כרגע במערכת.');
+    return;
+  }
+
+  // Prefer homeRegion if set and has open tickets, otherwise use all active tickets
+  let pool = activeTickets;
+  if (homeRegion && getAllRegions().includes(homeRegion)) {
+    const homePool = activeTickets.filter(t => resolveTicketContext(t).region === homeRegion);
+    if (homePool.length > 0) pool = homePool;
+  }
+
+  const gardenStats = new Map();
+  pool.forEach(t => {
+    const ctx = resolveTicketContext(t);
+    if (!ctx.garden || !ctx.garden.id) return;
+    const gid = ctx.garden.id;
+    const cur = gardenStats.get(gid) || { gid, urgent: 0, count: 0 };
+    cur.count++;
+    if (t.priority === 'דחופה') cur.urgent++;
+    gardenStats.set(gid, cur);
+  });
+
+  const sortedIds = Array.from(gardenStats.values())
+    .sort((a, b) => (b.urgent - a.urgent) || (b.count - a.count))
+    .slice(0, 8)
+    .map(x => x.gid);
+
+  if (!sortedIds.length) return;
+  dailyRoute.date = getTodayIsoDateKey();
+  dailyRoute.gardenIds = Array.from(new Set([...(dailyRoute.gardenIds || []), ...sortedIds]));
+  saveDailyRouteState();
+  renderDailyRouteModal();
+  renderTruckLoadingChecklist();
+  renderAll();
 }
 
 function clearDailyRoute() {
   if (!dailyRoute.gardenIds || !dailyRoute.gardenIds.length) return;
   if (!confirm('לנקות את כל התחנות מהסבב של היום?')) return;
-  dailyRoute = { date: getTodayIsoDateKey(), gardenIds: [] };
+  dailyRoute = { date: getTodayIsoDateKey(), gardenIds: [], checkedKeys: [], manualItems: [] };
   saveDailyRouteState();
   renderDailyRouteModal();
+  renderTruckLoadingChecklist();
   renderAll();
 }
 
@@ -4089,6 +4337,7 @@ function getActiveTicketsForGardenObj(g) {
 function renderDailyRouteModal() {
   const stopsBox = document.getElementById('dailyRouteStopsList');
   const nextBox = document.getElementById('dailyRouteNextStopBox');
+  const loadStrip = document.getElementById('dailyRouteLoadPreviewStrip');
   const subEl = document.getElementById('dailyRouteSubtitle');
   const addSel = document.getElementById('dailyRouteAddSelect');
   if (!stopsBox || !nextBox) return;
@@ -4124,14 +4373,37 @@ function renderDailyRouteModal() {
     .map(id => gardensList.find(g => g.id === id))
     .filter(Boolean);
 
+  // Update checklist tab badge even when on route tab
+  const loadData = computeTruckLoadChecklist();
+  const tabBadge = document.getElementById('drChecklistTabBadge');
+  if (tabBadge) {
+    tabBadge.textContent = loadData.totalCheckable > 0
+      ? `${loadData.checkedCount}/${loadData.totalCheckable}`
+      : '0';
+    tabBadge.className = (loadData.totalCheckable > 0 && loadData.checkedCount === loadData.totalCheckable)
+      ? 'text-[10px] bg-emerald-400 text-slate-950 px-1.5 py-0.2 rounded-full font-extrabold'
+      : 'text-[10px] bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded-full font-extrabold';
+  }
+
   if (!validStops.length) {
     if (subEl) subEl.textContent = 'טרם נבחרו מוסדות למסלול היום';
     nextBox.innerHTML = '';
+    if (loadStrip) {
+      loadStrip.innerHTML = loadData.manualItems.length > 0 ? `
+        <button type="button" onclick="switchDailyRouteTab('checklist')" class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 rounded-xl p-3 flex items-center justify-between gap-2 text-xs font-extrabold transition">
+          <span>📦 יש ${loadData.manualItems.length} פריטים אישיים בצ׳ק-ליסט ההעמסה</span>
+          <span>פתח ◀</span>
+        </button>
+      ` : '';
+    }
     stopsBox.innerHTML = `
-      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center space-y-2">
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center space-y-3">
         <div class="text-3xl">🚐</div>
         <div class="text-sm font-extrabold text-slate-800">הסבב של היום עדיין ריק</div>
-        <p class="text-xs text-slate-500 leading-relaxed">בחר מוסד מהרשימה למעלה, או לחץ על כפתור <b>🚐 לסבב</b> על כל מוסד באפליקציה כדי לבנות לעצמך מסלול עבודה מרוכז.</p>
+        <p class="text-xs text-slate-500 leading-relaxed">בחר מוסד מהרשימה למעלה, לחץ על <b>🚐 לסבב</b> על כל מוסד באפליקציה, או טען אוטומטית את המוסדות עם הקריאות הפתוחות:</p>
+        <button type="button" onclick="autoPopulateDailyRouteFromActiveTickets()" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm transition">
+          ⚡ טען אוטומטית מוסדות עם קריאות פתוחות
+        </button>
       </div>
     `;
     return;
@@ -4146,6 +4418,26 @@ function renderDailyRouteModal() {
   const doneStops = stopsData.filter(s => s.done).length;
   const totalOpenTickets = stopsData.reduce((sum, s) => sum + s.activeTks.length, 0);
   if (subEl) subEl.textContent = `${doneStops}/${stopsData.length} תחנות הושלמו • ${totalOpenTickets} קריאות נותרו בסבב`;
+
+  if (loadStrip) {
+    if (loadData.totalCheckable > 0 || loadData.diagnosticTickets.length > 0) {
+      const allLoaded = loadData.totalCheckable > 0 && loadData.checkedCount === loadData.totalCheckable;
+      loadStrip.innerHTML = `
+        <button type="button" onclick="switchDailyRouteTab('checklist')" class="w-full ${allLoaded ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50/90 hover:bg-amber-100/80 border-amber-300 text-amber-950'} border rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold transition shadow-2xs">
+          <div class="flex items-center gap-2 text-right">
+            <span class="text-base">${allLoaded ? '✅' : '📦'}</span>
+            <div>
+              <div>${allLoaded ? 'כל הציוד והחומרים הועמסו לרכב!' : `צ׳ק-ליסט העמסה לרכב: ${loadData.mustLoad.length} חובה + ${loadData.backupKit.length} גיבוי`}</div>
+              <div class="text-[11px] font-semibold opacity-80">הועמסו ${loadData.checkedCount} מתוך ${loadData.totalCheckable} פריטים${loadData.diagnosticTickets.length ? ` • ${loadData.diagnosticTickets.length} דורשים אבחון` : ''}</div>
+            </div>
+          </div>
+          <span class="shrink-0 bg-white/80 border border-current/20 px-2.5 py-1 rounded-lg text-[11px]">פתח ◀</span>
+        </button>
+      `;
+    } else {
+      loadStrip.innerHTML = '';
+    }
+  }
 
   const nextStop = stopsData.find(s => !s.done);
   if (nextStop) {
@@ -4221,4 +4513,626 @@ function renderDailyRouteModal() {
 async function markTicketDoneFromRoute(ticketId) {
   await markTicketDoneDirect(ticketId);
   renderDailyRouteModal();
+  renderTruckLoadingChecklist();
+}
+
+// ==================== 4-LAYER TRUCK LOADING CHECKLIST ENGINE ====================
+function normalizeMaterialKey(name) {
+  return normalizeHebrewFinals(normalizeSearchText(name)).replace(/\s+/g, '');
+}
+
+function computeTruckLoadChecklist() {
+  const validStops = (dailyRoute.gardenIds || [])
+    .map(id => gardensList.find(g => g.id === id))
+    .filter(Boolean);
+
+  const checkedSet = new Set(Array.isArray(dailyRoute.checkedKeys) ? dailyRoute.checkedKeys : []);
+  const manualList = Array.isArray(dailyRoute.manualItems) ? dailyRoute.manualItems : [];
+
+  const mustLoadMap = new Map();     // key -> { key, name, count, sources: [] }
+  const backupKitMap = new Map();    // key -> { key, name, count, ruleLabels: Set, sources: [] }
+  const historyMap = new Map();      // key -> { key, name, pastCount, sources: [] }
+  const diagnosticTickets = [];      // { ticket, gardenLabel }
+
+  const activeRouteTickets = [];
+  validStops.forEach(g => {
+    const gLabel = gardenDisplayTitle(g);
+    const activeTks = getActiveTicketsForGardenObj(g);
+    activeTks.forEach(t => {
+      activeRouteTickets.push({ t, g, gLabel });
+    });
+  });
+
+  // Closed tickets pool for Layer 3 historical learning
+  const closedTicketsWithMats = tickets.filter(t => t.status === 'טופלה' && Array.isArray(t.materials) && t.materials.length > 0);
+
+  activeRouteTickets.forEach(({ t, gLabel }) => {
+    const explicitMats = Array.isArray(t.materials)
+      ? t.materials.map(m => String(m || '').trim()).filter(Boolean)
+      : [];
+
+    let hasAnyIdentifiedNeed = false;
+
+    // Layer 1: Explicit materials on ticket (or waiting-for-part ticket title)
+    if (explicitMats.length > 0) {
+      hasAnyIdentifiedNeed = true;
+      explicitMats.forEach(rawMat => {
+        const isMissing = rawMat.startsWith('חסר:');
+        const cleanName = rawMat.replace(/^חסר:\s*/, '').trim() || rawMat;
+        const k = 'must:' + normalizeMaterialKey(cleanName);
+        if (!mustLoadMap.has(k)) {
+          mustLoadMap.set(k, { key: k, name: cleanName, count: 0, hasOrderedFlag: false, sources: [] });
+        }
+        const entry = mustLoadMap.get(k);
+        entry.count++;
+        if (isMissing || t.status === 'ממתין לחלק') entry.hasOrderedFlag = true;
+        entry.sources.push(`${gLabel} (${t.title})`);
+      });
+    } else if (t.status === 'ממתין לחלק') {
+      hasAnyIdentifiedNeed = true;
+      const cleanName = `${t.title} (חלק ממתין)`;
+      const k = 'must:tk:' + t.id;
+      mustLoadMap.set(k, {
+        key: k,
+        name: cleanName,
+        count: 1,
+        hasOrderedFlag: true,
+        sources: [`${gLabel}`]
+      });
+    }
+
+    // Layer 2: Smart Materials Dictionary keyword matching
+    const ticketHaystack = `${t.title || ''} ${t.description || ''} ${t.notes || ''}`;
+    const matchedRules = materialsDictionary.filter(rule => {
+      if (!rule.keywords || !rule.keywords.length) return false;
+      return rule.keywords.some(kw => matchesSmartSearch(ticketHaystack, kw));
+    });
+
+    if (matchedRules.length > 0) {
+      hasAnyIdentifiedNeed = true;
+      matchedRules.forEach(rule => {
+        (rule.materials || []).forEach(matName => {
+          const normMat = normalizeMaterialKey(matName);
+          // Skip if already in Must-Load
+          if (mustLoadMap.has('must:' + normMat)) return;
+          const bkKey = 'bk:' + normMat;
+          if (!backupKitMap.has(bkKey)) {
+            backupKitMap.set(bkKey, {
+              key: bkKey,
+              name: matName,
+              count: 0,
+              ruleLabels: new Set(),
+              sources: []
+            });
+          }
+          const bkEntry = backupKitMap.get(bkKey);
+          bkEntry.count++;
+          bkEntry.ruleLabels.add(rule.label);
+          const srcLabel = `${gLabel} (${t.title})`;
+          if (!bkEntry.sources.includes(srcLabel)) bkEntry.sources.push(srcLabel);
+        });
+      });
+    }
+
+    // Layer 3: Learn from historical closed tickets with similar fault or same category
+    const titleTokens = normalizeHebrewFinals(normalizeSearchText(t.title || ''))
+      .split(' ')
+      .filter(w => w.length >= 3 && !HEBREW_SEARCH_GENERIC_TOKENS.has(w));
+
+    const similarClosed = closedTicketsWithMats.filter(ct => {
+      if (t.category && ct.category === t.category) {
+        if (titleTokens.length === 0) return true;
+        const ctHay = normalizeHebrewFinals(normalizeSearchText(`${ct.title || ''} ${ct.notes || ''}`));
+        return titleTokens.some(tok => ctHay.includes(tok));
+      }
+      if (titleTokens.length >= 1) {
+        const ctHay = normalizeHebrewFinals(normalizeSearchText(`${ct.title || ''}`));
+        return titleTokens.some(tok => ctHay.includes(tok));
+      }
+      return false;
+    });
+
+    if (similarClosed.length > 0) {
+      const matFreq = new Map();
+      similarClosed.forEach(ct => {
+        (ct.materials || []).forEach(m => {
+          const cleanM = String(m || '').replace(/^חסר:\s*/, '').trim();
+          if (!cleanM) return;
+          matFreq.set(cleanM, (matFreq.get(cleanM) || 0) + 1);
+        });
+      });
+
+      matFreq.forEach((freq, cleanM) => {
+        const normMat = normalizeMaterialKey(cleanM);
+        if (mustLoadMap.has('must:' + normMat) || backupKitMap.has('bk:' + normMat)) return;
+        hasAnyIdentifiedNeed = true;
+        const hKey = 'hist:' + normMat;
+        if (!historyMap.has(hKey)) {
+          historyMap.set(hKey, { key: hKey, name: cleanM, pastCount: freq, sources: [] });
+        } else {
+          historyMap.get(hKey).pastCount = Math.max(historyMap.get(hKey).pastCount, freq);
+        }
+        const srcLabel = `${gLabel} (${t.title})`;
+        if (!historyMap.get(hKey).sources.includes(srcLabel)) {
+          historyMap.get(hKey).sources.push(srcLabel);
+        }
+      });
+    }
+
+    // Layer 4: Needs field diagnosis first
+    if (!hasAnyIdentifiedNeed) {
+      diagnosticTickets.push({ ticket: t, gardenLabel: gLabel });
+    }
+  });
+
+  const mustLoad = Array.from(mustLoadMap.values());
+  const backupKit = Array.from(backupKitMap.values()).map(x => ({
+    ...x,
+    ruleLabels: Array.from(x.ruleLabels)
+  }));
+  const historyItems = Array.from(historyMap.values())
+    .sort((a, b) => b.pastCount - a.pastCount)
+    .slice(0, 8);
+  const manualItems = manualList.map((name, idx) => ({
+    key: 'man:' + normalizeMaterialKey(name) + ':' + idx,
+    idx,
+    name
+  }));
+
+  const allCheckableKeys = [
+    ...manualItems.map(x => x.key),
+    ...mustLoad.map(x => x.key),
+    ...backupKit.map(x => x.key),
+    ...historyItems.map(x => x.key)
+  ];
+
+  const totalCheckable = allCheckableKeys.length;
+  const checkedCount = allCheckableKeys.filter(k => checkedSet.has(k)).length;
+
+  return {
+    stopsCount: validStops.length,
+    ticketsCount: activeRouteTickets.length,
+    mustLoad,
+    backupKit,
+    historyItems,
+    diagnosticTickets,
+    manualItems,
+    checkedSet,
+    totalCheckable,
+    checkedCount
+  };
+}
+
+function toggleTruckLoadItemCheck(itemKey) {
+  if (!Array.isArray(dailyRoute.checkedKeys)) dailyRoute.checkedKeys = [];
+  if (dailyRoute.checkedKeys.includes(itemKey)) {
+    dailyRoute.checkedKeys = dailyRoute.checkedKeys.filter(k => k !== itemKey);
+  } else {
+    dailyRoute.checkedKeys.push(itemKey);
+  }
+  saveDailyRouteState();
+  renderTruckLoadingChecklist();
+}
+
+function addManualTruckLoadItem(e) {
+  if (e) e.preventDefault();
+  const inp = document.getElementById('truckManualItemInput');
+  const val = (inp ? inp.value : '').trim();
+  if (!val) return;
+  if (!Array.isArray(dailyRoute.manualItems)) dailyRoute.manualItems = [];
+  if (!dailyRoute.manualItems.includes(val)) {
+    dailyRoute.manualItems.push(val);
+    saveDailyRouteState();
+  }
+  if (inp) inp.value = '';
+  renderTruckLoadingChecklist();
+}
+
+function removeManualTruckLoadItem(idx) {
+  if (!Array.isArray(dailyRoute.manualItems)) return;
+  dailyRoute.manualItems.splice(idx, 1);
+  saveDailyRouteState();
+  renderTruckLoadingChecklist();
+}
+
+function resetTruckChecklistChecks() {
+  dailyRoute.checkedKeys = [];
+  saveDailyRouteState();
+  renderTruckLoadingChecklist();
+}
+
+function renderTruckLoadingChecklist() {
+  const container = document.getElementById('truckChecklistSections');
+  const badge = document.getElementById('truckLoadCounterBadge');
+  const bar = document.getElementById('truckLoadProgressBar');
+  const summaryEl = document.getElementById('truckLoadSummaryText');
+  const tabBadge = document.getElementById('drChecklistTabBadge');
+  if (!container) return;
+
+  const data = computeTruckLoadChecklist();
+  const pct = data.totalCheckable > 0 ? Math.round((data.checkedCount / data.totalCheckable) * 100) : 0;
+
+  if (badge) {
+    badge.textContent = `${data.checkedCount} / ${data.totalCheckable}`;
+    badge.className = (data.totalCheckable > 0 && data.checkedCount === data.totalCheckable)
+      ? 'text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1 rounded-full shadow-2xs'
+      : 'text-xs font-extrabold bg-teal-100 text-teal-900 border border-teal-300 px-2.5 py-1 rounded-full';
+  }
+  if (tabBadge) {
+    tabBadge.textContent = data.totalCheckable > 0 ? `${data.checkedCount}/${data.totalCheckable}` : '0';
+  }
+  if (bar) bar.style.width = `${pct}%`;
+  if (summaryEl) {
+    if (data.stopsCount === 0 && data.manualItems.length === 0) {
+      summaryEl.textContent = 'הוסף תחנות לסבב היום כדי לקבל רשימת העמסה אוטומטית';
+    } else if (data.totalCheckable > 0 && data.checkedCount === data.totalCheckable) {
+      summaryEl.textContent = '✅ מעולה! כל הציוד והחומרים מסומנים כמועמסים ברכב';
+    } else {
+      summaryEl.textContent = `${data.stopsCount} תחנות • ${data.ticketsCount} קריאות פתוחות • סמן כל פריט שהועמס לטנדר`;
+    }
+  }
+
+  if (data.stopsCount === 0 && data.manualItems.length === 0) {
+    container.innerHTML = `
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center space-y-3">
+        <div class="text-3xl">📦</div>
+        <div class="text-sm font-extrabold text-slate-800">אין תחנות בסבב היום לחישוב העמסה</div>
+        <p class="text-xs text-slate-500 leading-relaxed">בחר מוסדות בלשונית <b>🚐 מסלול ותחנות</b> (או לחץ למטה לטעינה אוטומטית), והמערכת תרכיב לך כאן רשימת חומרים וחלקים להעמסה.</p>
+        <button type="button" onclick="autoPopulateDailyRouteFromActiveTickets(); switchDailyRouteTab('checklist');" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm transition">
+          ⚡ טען תחנות אוטומטית וחשב העמסה
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  let html = '';
+
+  // Manual personal items section
+  if (data.manualItems.length > 0) {
+    html += `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between px-1">
+          <span class="text-xs font-extrabold text-slate-800">🧰 ציוד ופריטים שהוספת ידנית (${data.manualItems.length})</span>
+        </div>
+        <div class="space-y-1.5">
+          ${data.manualItems.map(it => {
+            const checked = data.checkedSet.has(it.key);
+            return `
+              <div onclick="toggleTruckLoadItemCheck('${escapeAttr(it.key)}')" class="p-2.5 rounded-xl border-2 flex items-center justify-between gap-2 cursor-pointer transition ${checked ? 'bg-emerald-50/80 border-emerald-500 opacity-75' : 'bg-white border-slate-200 hover:border-teal-400'}">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-5 h-5 rounded-md border-2 flex items-center justify-center text-xs font-extrabold shrink-0 ${checked ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300 bg-white'}">${checked ? '✓' : ''}</span>
+                  <span class="text-xs font-extrabold ${checked ? 'line-through text-slate-500' : 'text-slate-900'}">${escapeHtml(it.name)}</span>
+                </div>
+                <button type="button" onclick="event.stopPropagation(); removeManualTruckLoadItem(${it.idx})" class="text-rose-600 hover:bg-rose-50 text-xs font-extrabold px-2 py-1 rounded-lg">✕</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Section 1: Must-Load (Explicitly ordered/assigned on today's tickets)
+  if (data.mustLoad.length > 0) {
+    html += `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between bg-rose-700 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold">
+          <span>🔴 חובה להעמיס — חלקים שהוזמנו לקריאות הסבב (${data.mustLoad.length})</span>
+          <span class="text-[10px] bg-white/20 px-2 py-0.5 rounded-full">100% ודאות</span>
+        </div>
+        <div class="space-y-1.5">
+          ${data.mustLoad.map(it => {
+            const checked = data.checkedSet.has(it.key);
+            return `
+              <div onclick="toggleTruckLoadItemCheck('${escapeAttr(it.key)}')" class="p-3 rounded-xl border-2 flex items-start gap-2.5 cursor-pointer transition ${checked ? 'bg-emerald-50/80 border-emerald-500 opacity-75' : 'bg-rose-50/40 border-rose-300 hover:border-rose-500'}">
+                <span class="mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center text-xs font-extrabold shrink-0 ${checked ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-rose-400 bg-white'}">${checked ? '✓' : ''}</span>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs sm:text-sm font-extrabold ${checked ? 'line-through text-slate-500' : 'text-slate-950'}">${escapeHtml(it.name)}</span>
+                    ${it.count > 1 ? `<span class="text-[11px] font-extrabold bg-rose-600 text-white px-2 py-0.5 rounded-full">×${it.count}</span>` : ''}
+                    ${it.hasOrderedFlag ? `<span class="text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300 px-1.5 py-0.5 rounded">📦 ממתין לחלק</span>` : ''}
+                  </div>
+                  <div class="text-[11px] text-slate-600 font-semibold mt-0.5">🏫 ${escapeHtml(it.sources.join(' • '))}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Section 2: Smart Backup Kit (Derived from fault keywords + materialsDictionary)
+  if (data.backupKit.length > 0) {
+    html += `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between bg-teal-800 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold">
+          <span>🧠 ערכת גיבוי חכמה לפי התקלות בסבב (${data.backupKit.length})</span>
+          <button type="button" onclick="switchDailyRouteTab('dict')" class="text-[10px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded-full transition">⚙️ ערוך מילון</button>
+        </div>
+        <div class="space-y-1.5">
+          ${data.backupKit.map(it => {
+            const checked = data.checkedSet.has(it.key);
+            return `
+              <div onclick="toggleTruckLoadItemCheck('${escapeAttr(it.key)}')" class="p-2.5 rounded-xl border-2 flex items-start gap-2.5 cursor-pointer transition ${checked ? 'bg-emerald-50/80 border-emerald-500 opacity-75' : 'bg-white border-slate-200 hover:border-teal-500'}">
+                <span class="mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center text-xs font-extrabold shrink-0 ${checked ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300 bg-white'}">${checked ? '✓' : ''}</span>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-extrabold ${checked ? 'line-through text-slate-500' : 'text-slate-900'}">${escapeHtml(it.name)}</span>
+                    ${it.count > 1 ? `<span class="text-[10px] font-extrabold bg-teal-100 text-teal-900 border border-teal-300 px-1.5 py-0.5 rounded-full">×${it.count}</span>` : ''}
+                  </div>
+                  <div class="text-[10px] text-slate-500 font-semibold mt-0.5">🏫 ${escapeHtml(it.sources.join(' • '))}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Section 3: Learned from Past Closed Repairs
+  if (data.historyItems.length > 0) {
+    html += `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between bg-indigo-800 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold">
+          <span>📚 מהיסטוריית תיקונים דומים שסגרתם בעבר (${data.historyItems.length})</span>
+          <span class="text-[10px] bg-white/15 px-2 py-0.5 rounded-full">למידה מהשטח</span>
+        </div>
+        <div class="space-y-1.5">
+          ${data.historyItems.map(it => {
+            const checked = data.checkedSet.has(it.key);
+            return `
+              <div onclick="toggleTruckLoadItemCheck('${escapeAttr(it.key)}')" class="p-2.5 rounded-xl border-2 flex items-start gap-2.5 cursor-pointer transition ${checked ? 'bg-emerald-50/80 border-emerald-500 opacity-75' : 'bg-indigo-50/40 border-indigo-200 hover:border-indigo-400'}">
+                <span class="mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center text-xs font-extrabold shrink-0 ${checked ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-indigo-300 bg-white'}">${checked ? '✓' : ''}</span>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-extrabold ${checked ? 'line-through text-slate-500' : 'text-slate-900'}">${escapeHtml(it.name)}</span>
+                    <span class="text-[10px] font-bold bg-indigo-100 text-indigo-900 px-1.5 py-0.5 rounded">שימש ב-${it.pastCount} תיקונים דומים</span>
+                  </div>
+                  <div class="text-[10px] text-slate-500 font-semibold mt-0.5">רלוונטי ל: ${escapeHtml(it.sources.join(' • '))}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Section 4: Diagnostic / General Tickets
+  if (data.diagnosticTickets.length > 0) {
+    html += `
+      <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-1.5">
+        <div class="text-xs font-extrabold text-amber-950">🔍 דורש אבחון בשטח — אין חלק מוגדר מראש (${data.diagnosticTickets.length}):</div>
+        <p class="text-[11px] text-amber-900 font-medium">הקריאות הבאות כלליות ולכן מומלץ לוודא שיש ברכב ארגז כלים בסיסי, סולם ורב-מודד:</p>
+        <div class="space-y-1 pt-0.5">
+          ${data.diagnosticTickets.map(({ ticket, gardenLabel }) => `
+            <div class="bg-white/90 border border-amber-200 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-800 flex items-center justify-between gap-2">
+              <span>🏫 <b>${escapeHtml(gardenLabel)}</b>: ${escapeHtml(ticket.title)}</span>
+              ${priorityBadge(ticket.priority)}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (!html) {
+    html = `
+      <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center space-y-1.5">
+        <div class="text-2xl">✅</div>
+        <div class="text-xs font-extrabold text-emerald-950">כל התחנות בסבב כרגע ללא קריאות פתוחות</div>
+      </div>
+    `;
+  }
+
+  container.innerHTML = html;
+}
+
+function buildTruckChecklistMessage() {
+  const data = computeTruckLoadChecklist();
+  const validStops = (dailyRoute.gardenIds || [])
+    .map(id => gardensList.find(g => g.id === id))
+    .filter(Boolean);
+
+  const todayStr = new Date().toLocaleDateString('he-IL');
+  const lines = [
+    `*צ׳ק-ליסט העמסה לרכב • עמותת פרח* 🚐📦`,
+    `📅 *תאריך:* ${todayStr} | *תחנות:* ${validStops.length}`
+  ];
+
+  if (validStops.length) {
+    lines.push(`🗺️ *מסלול:* ${validStops.map((g, i) => `${i + 1}. ${gardenDisplayTitle(g)} (${g.town})`).join(' ← ')}`);
+  }
+  lines.push('');
+
+  if (data.manualItems.length) {
+    lines.push('*🧰 ציוד אישי שהוסף:*');
+    data.manualItems.forEach(it => {
+      lines.push(`${data.checkedSet.has(it.key) ? '✅' : '⬜'} ${it.name}`);
+    });
+    lines.push('');
+  }
+
+  if (data.mustLoad.length) {
+    lines.push('*🔴 חובה להעמיס (חלקים מוזמנים לקריאות):*');
+    data.mustLoad.forEach(it => {
+      const qty = it.count > 1 ? ` (×${it.count})` : '';
+      lines.push(`${data.checkedSet.has(it.key) ? '✅' : '⬜'} *${it.name}${qty}* — ${it.sources.join(', ')}`);
+    });
+    lines.push('');
+  }
+
+  if (data.backupKit.length) {
+    lines.push('*🧠 ערכת גיבוי מומלצת לסבב:*');
+    data.backupKit.forEach(it => {
+      const qty = it.count > 1 ? ` (×${it.count})` : '';
+      lines.push(`${data.checkedSet.has(it.key) ? '✅' : '⬜'} ${it.name}${qty}`);
+    });
+    lines.push('');
+  }
+
+  if (data.historyItems.length) {
+    lines.push('*📚 מהיסטוריית תיקונים דומים:*');
+    data.historyItems.forEach(it => {
+      lines.push(`${data.checkedSet.has(it.key) ? '✅' : '⬜'} ${it.name}`);
+    });
+    lines.push('');
+  }
+
+  if (data.diagnosticTickets.length) {
+    lines.push('*🔍 דורש אבחון בשטח (ארגז כלים / רב-מודד):*');
+    data.diagnosticTickets.forEach(({ ticket, gardenLabel }) => {
+      lines.push(`• ${gardenLabel}: ${ticket.title}`);
+    });
+  }
+
+  return lines.join('\n').trim();
+}
+
+function shareTruckChecklistWhatsApp() {
+  const msg = buildTruckChecklistMessage();
+  if (!msg) return;
+  if (typeof openWhatsAppUrlSafe === 'function') {
+    openWhatsAppUrlSafe(msg);
+  } else {
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  }
+}
+
+function copyTruckChecklistWhatsApp() {
+  const msg = buildTruckChecklistMessage();
+  if (!msg) return;
+  navigator.clipboard.writeText(msg).then(() => {
+    const btn = document.getElementById('truckLoadCopyBtn');
+    if (btn) {
+      btn.textContent = '✅ הועתק!';
+      setTimeout(() => { btn.textContent = '📋 העתק'; }, 2200);
+    }
+  });
+}
+
+// ==================== EDITABLE SMART MATERIALS DICTIONARY UI ====================
+function renderMaterialsDictionaryTab() {
+  const container = document.getElementById('materialsDictionaryList');
+  if (!container) return;
+  const q = (document.getElementById('mdSearchInput')?.value || '').trim();
+
+  const filtered = q
+    ? materialsDictionary.filter(r =>
+        matchesSmartSearch(`${r.label} ${r.category} ${(r.keywords || []).join(' ')} ${(r.materials || []).join(' ')}`, q)
+      )
+    : materialsDictionary;
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center text-xs font-bold text-slate-500">לא נמצאו כללים תואמים במילון</div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.map(rule => {
+    const idx = materialsDictionary.findIndex(x => x.id === rule.id);
+    return `
+      <div class="bg-white border border-slate-200 rounded-2xl p-3 space-y-2 shadow-2xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-extrabold text-slate-900">${getCategoryIcon(rule.category)} ${escapeHtml(rule.label)}</span>
+            <span class="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">${escapeHtml(rule.category)}</span>
+          </div>
+          <button type="button" onclick="deleteMaterialDictRule(${idx})" class="text-rose-600 hover:bg-rose-50 text-xs font-extrabold px-2 py-1 rounded-lg" title="מחק כלל">🗑️</button>
+        </div>
+
+        <div class="text-[11px] text-slate-500 font-semibold">
+          <span class="font-bold text-slate-700">מילות זיהוי:</span> ${escapeHtml((rule.keywords || []).join(', '))}
+        </div>
+
+        <div class="flex flex-wrap gap-1.5 pt-0.5">
+          ${(rule.materials || []).map((mat, mIdx) => `
+            <span class="inline-flex items-center gap-1 bg-teal-50 text-teal-950 border border-teal-200 text-[11px] font-bold px-2 py-0.5 rounded-lg">
+              <span>📦 ${escapeHtml(mat)}</span>
+              <button type="button" onclick="removeMaterialFromDictRule(${idx}, ${mIdx})" class="text-teal-700 hover:text-rose-600 font-extrabold">×</button>
+            </span>
+          `).join('')}
+        </div>
+
+        <div class="flex items-center gap-1.5 pt-1">
+          <input id="mdAddMatInp-${idx}" onkeydown="if(event.key==='Enter'){event.preventDefault(); addMaterialToDictRule(${idx});}" placeholder="+ הוסף חומר לכלל זה..." class="flex-1 bg-slate-50 border border-slate-200 focus:border-teal-600 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-900 outline-none" />
+          <button type="button" onclick="addMaterialToDictRule(${idx})" class="bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg transition">+ הוסף</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function addMaterialToDictRule(ruleIdx) {
+  const rule = materialsDictionary[ruleIdx];
+  const inp = document.getElementById('mdAddMatInp-' + ruleIdx);
+  const val = (inp ? inp.value : '').trim();
+  if (!rule || !val) return;
+  if (!rule.materials.includes(val)) {
+    rule.materials.push(val);
+    persistMaterialsDictionaryState();
+  }
+  if (inp) inp.value = '';
+  renderMaterialsDictionaryTab();
+  renderTruckLoadingChecklist();
+}
+
+function removeMaterialFromDictRule(ruleIdx, matIdx) {
+  const rule = materialsDictionary[ruleIdx];
+  if (!rule) return;
+  rule.materials.splice(matIdx, 1);
+  persistMaterialsDictionaryState();
+  renderMaterialsDictionaryTab();
+  renderTruckLoadingChecklist();
+}
+
+function addMaterialDictRule() {
+  const lbl = (document.getElementById('mdNewLabelInput')?.value || '').trim();
+  const cat = document.getElementById('mdNewCatSelect')?.value || 'כללי';
+  const kwsRaw = (document.getElementById('mdNewKeywordsInput')?.value || '').trim();
+  const matsRaw = (document.getElementById('mdNewMaterialsInput')?.value || '').trim();
+
+  if (!lbl || !kwsRaw || !matsRaw) {
+    alert('נא למלא שם כלל, לפחות מילת מפתח אחת ולפחות חומר אחד.');
+    return;
+  }
+
+  const keywords = kwsRaw.split(',').map(x => x.trim()).filter(Boolean);
+  const materials = matsRaw.split(',').map(x => x.trim()).filter(Boolean);
+
+  materialsDictionary.unshift(normalizeMaterialDictRule({
+    id: makeId('md'),
+    category: cat,
+    label: lbl,
+    keywords,
+    materials
+  }));
+
+  document.getElementById('mdNewLabelInput').value = '';
+  document.getElementById('mdNewKeywordsInput').value = '';
+  document.getElementById('mdNewMaterialsInput').value = '';
+
+  persistMaterialsDictionaryState();
+  renderMaterialsDictionaryTab();
+  renderTruckLoadingChecklist();
+}
+
+function deleteMaterialDictRule(idx) {
+  const rule = materialsDictionary[idx];
+  if (!rule) return;
+  if (!confirm(`למחוק את הכלל "${rule.label}" ממילון החומרים?`)) return;
+  materialsDictionary.splice(idx, 1);
+  persistMaterialsDictionaryState();
+  renderMaterialsDictionaryTab();
+  renderTruckLoadingChecklist();
+}
+
+function resetMaterialsDictionaryToDefault() {
+  if (!confirm('לאפס את מילון החומרים חזרה לרשימת ברירת המחדל?')) return;
+  materialsDictionary = DEFAULT_MATERIALS_DICTIONARY.map(normalizeMaterialDictRule);
+  persistMaterialsDictionaryState();
+  renderMaterialsDictionaryTab();
+  renderTruckLoadingChecklist();
 }

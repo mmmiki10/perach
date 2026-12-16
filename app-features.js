@@ -3839,7 +3839,10 @@ function copyMultiWhatsAppReport() {
 
 function renderMaterialChips() {
   const presetsBox = document.getElementById('materialPresets');
-  presetsBox.innerHTML = PRESET_MATERIALS.map(m => {
+  const allPresets = (typeof getAllAvailablePresetMaterials === 'function')
+    ? getAllAvailablePresetMaterials()
+    : PRESET_MATERIALS;
+  presetsBox.innerHTML = allPresets.map(m => {
     const active = workDraftMaterials.includes(m);
     return `<button type="button" onclick="toggleMaterial('${m}')" class="px-2.5 py-1 rounded-lg text-xs font-bold border transition ${active ? 'bg-teal-700 text-white border-teal-700' : 'bg-slate-100 text-slate-700 border-slate-200'}">${active ? '✓ ' : '+ '}${m}</button>`;
   }).join('');
