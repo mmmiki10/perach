@@ -1,4 +1,4 @@
-// Perach App Features v30
+// Perach App Features v31
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -2403,11 +2403,34 @@ function renderTeacherView() {
   container.innerHTML = html;
 }
 
-// ==================== BRANDED SERVICE COMPLETION CARD (HIGH-RES PNG FOR WHATSAPP) ====================
-let activeCompletionCardTicket = null;
+// ==================== BRANDED SERVICE COMPLETION CARD (SINGLE & MULTI-TICKET PNG FOR WHATSAPP) ====================
+let activeCompletionCardTickets = [];
+let ccInstitutionPoolTickets = [];
+let ccDraftOverridesById = new Map();
+let ccPrimaryTicketId = '';
+let ccPickerExpanded = false;
 let completionCardBlobCache = null;
 let completionCardDataUrlCache = '';
 let _ccRenderSeq = 0;
+
+function getTicketsOfSameInstitutionForCard(refTicket) {
+  if (!refTicket) return [];
+  const refCtx = resolveTicketContext(refTicket);
+  const refGardenId = refCtx.garden ? refCtx.garden.id : '';
+  const refDisp = refCtx.displayName || refTicket.kindergarten || '';
+  const refTown = refCtx.town || refTicket.town || '';
+
+  const matching = tickets.filter(t => {
+    const ctx = resolveTicketContext(t);
+    if (refGardenId && ctx.garden) return ctx.garden.id === refGardenId;
+    return (ctx.displayName === refDisp && (!refTown || ctx.town === refTown)) || (t.kindergarten === refTicket.kindergarten);
+  }).map(t => ccDraftOverridesById.get(String(t.id)) || t);
+
+  if (!matching.some(x => String(x.id) === String(refTicket.id))) {
+    matching.unshift(refTicket);
+  }
+  return sortTicketsByMode(matching, 'priority_desc');
+}
 
 function openCompletionCardForActiveWorkTicket() {
   const t = tickets.find(x => String(x.id) === String(activeWorkTicketId));
@@ -2433,11 +2456,60 @@ function openCompletionCardForActiveWorkTicket() {
 function openCompletionCardModal(ticketId, draftOverride = null) {
   const baseTicket = draftOverride || tickets.find(x => String(x.id) === String(ticketId));
   if (!baseTicket) return;
-  activeCompletionCardTicket = { ...baseTicket };
+  ccDraftOverridesById = new Map();
+  if (draftOverride) {
+    ccDraftOverridesById.set(String(draftOverride.id), { ...draftOverride });
+  }
+  openCompletionCardModalMultiple([{ ...baseTicket }], {
+    primaryId: String(baseTicket.id),
+    autoExpandPicker: false
+  });
+}
+
+function openCompletionCardModalMultiple(ticketArray, options = {}) {
+  const cleanList = (Array.isArray(ticketArray) ? ticketArray : []).filter(Boolean).map(t => ({ ...t }));
+  if (!cleanList.length) return;
+
+  activeCompletionCardTickets = cleanList;
+  ccPrimaryTicketId = String(options.primaryId || cleanList[0].id || '');
+  ccPickerExpanded = Boolean(options.autoExpandPicker);
   completionCardBlobCache = null;
   completionCardDataUrlCache = '';
 
-  const ctx = resolveTicketContext(activeCompletionCardTicket);
+  const refTicket = cleanList[0];
+  ccInstitutionPoolTickets = getTicketsOfSameInstitutionForCard(refTicket);
+
+  // Make sure closed archive tickets are also available in the institution picker
+  if (!archiveLoaded && !archiveLoading) {
+    ensureArchiveLoaded(false).then(() => {
+      const m = document.getElementById('completionCardModal');
+      if (m && !m.classList.contains('hidden') && activeCompletionCardTickets.length > 0) {
+        ccInstitutionPoolTickets = getTicketsOfSameInstitutionForCard(activeCompletionCardTickets[0]);
+        renderCcMultiPicker();
+      }
+    });
+  }
+
+  const pickerSearch = document.getElementById('ccPickerSearchInput');
+  if (pickerSearch) pickerSearch.value = '';
+
+  syncCompletionCardControlsUi(true);
+  renderCcMultiPicker();
+  document.getElementById('completionCardModal')?.classList.remove('hidden');
+  renderCompletionCardPreview();
+}
+
+function syncCompletionCardControlsUi(resetSummaryText = false) {
+  const list = activeCompletionCardTickets;
+  const count = list.length;
+  const isMulti = count > 1;
+
+  const badge = document.getElementById('ccTicketsCountBadge');
+  if (badge) {
+    badge.textContent = count === 1 ? 'קריאה 1' : `${count} קריאות בכרטיס`;
+    badge.classList.toggle('hidden', count === 0);
+  }
+
   const summaryInp = document.getElementById('ccCustomSummaryInput');
   const showPhotosCb = document.getElementById('ccShowPhotosToggle');
   const showMatsCb = document.getElementById('ccShowMaterialsToggle');
@@ -2445,24 +2517,38 @@ function openCompletionCardModal(ticketId, draftOverride = null) {
   const directWaBtn = document.getElementById('ccDirectWaBtn');
 
   if (summaryInp) {
-    summaryInp.value = (activeCompletionCardTicket.notes || '').trim() || (
-      activeCompletionCardTicket.status === 'טופלה'
-        ? 'התקלה טופלה ונבדקה תקינות מלאה במקום.'
-        : ''
-    );
+    if (isMulti) {
+      summaryInp.placeholder = 'הערה כללית לסבב (אופציונלי — למשל: בוצע סבב תחזוקה מרוכז במוסד)';
+      if (resetSummaryText) {
+        summaryInp.value = '';
+      }
+    } else if (count === 1) {
+      summaryInp.placeholder = 'למשל: הוחלף ברז ניל ונבדקה תקינות — אין נזילה';
+      if (resetSummaryText) {
+        const single = list[0];
+        summaryInp.value = (single.notes || '').trim() || (
+          single.status === 'טופלה'
+            ? 'התקלה טופלה ונבדקה תקינות מלאה במקום.'
+            : ''
+        );
+      }
+    }
   }
-  const hasAnyPhoto = Boolean(activeCompletionCardTicket.photo_before || activeCompletionCardTicket.photo_after);
+
+  const hasAnyPhoto = list.some(t => Boolean(t.photo_before || t.photo_after));
   if (showPhotosCb) {
-    showPhotosCb.checked = hasAnyPhoto;
+    if (resetSummaryText) showPhotosCb.checked = hasAnyPhoto;
     showPhotosCb.disabled = !hasAnyPhoto;
   }
-  const hasMats = Array.isArray(activeCompletionCardTicket.materials) && activeCompletionCardTicket.materials.length > 0;
+  const hasMats = list.some(t => Array.isArray(t.materials) && t.materials.length > 0);
   if (showMatsCb) {
-    showMatsCb.checked = false;
+    if (resetSummaryText) showMatsCb.checked = false;
     showMatsCb.disabled = !hasMats;
   }
 
-  const g = ctx.garden;
+  // Contact strip: show Building File contact if all selected tickets share one institution
+  const instInfo = resolveCompletionCardSharedInstitution(list);
+  const g = instInfo.singleGarden;
   const contactPhone = (g && g.contact_phone) ? String(g.contact_phone).trim() : '';
   const contactName = (g && g.contact_name) ? String(g.contact_name).trim() : '';
 
@@ -2481,14 +2567,139 @@ function openCompletionCardModal(ticketId, draftOverride = null) {
       ? `💬 וואטסאפ ל${contactName || 'אחראית'}`
       : '💬 שלח טקסט לוואטסאפ';
   }
+}
 
-  document.getElementById('completionCardModal')?.classList.remove('hidden');
+function resolveCompletionCardSharedInstitution(ticketArray) {
+  if (!ticketArray || !ticketArray.length) {
+    return { isSingleInstitution: false, singleGarden: null, label: '', addrLine: '', region: '', uniqueCount: 0 };
+  }
+  const keySet = new Set();
+  let firstCtx = null;
+  ticketArray.forEach(t => {
+    const ctx = resolveTicketContext(t);
+    if (!firstCtx) firstCtx = ctx;
+    const k = ctx.garden ? ctx.garden.id : `${ctx.displayName || t.kindergarten || ''}::${ctx.town || ''}`;
+    keySet.add(k);
+  });
+  const isSingle = keySet.size === 1 && Boolean(firstCtx);
+  return {
+    isSingleInstitution: isSingle,
+    singleGarden: isSingle ? firstCtx.garden : null,
+    label: isSingle ? (firstCtx.displayName || ticketArray[0].kindergarten || 'מוסד עמותת פרח') : `ריכוז עבודות (${keySet.size} מוסדות)`,
+    addrLine: isSingle ? `${formatGardenAddressInline(firstCtx.garden, firstCtx.town, firstCtx.address)}${firstCtx.region ? '  •  אזור ' + firstCtx.region : ''}` : `עמותת פרח • ${ticketArray.length} קריאות נבחרות`,
+    region: isSingle ? (firstCtx.region || '') : '',
+    uniqueCount: keySet.size
+  };
+}
+
+function toggleCcPickerBox() {
+  ccPickerExpanded = !ccPickerExpanded;
+  renderCcMultiPicker();
+}
+
+function renderCcMultiPicker() {
+  const box = document.getElementById('ccMultiPickerBox');
+  const body = document.getElementById('ccMultiPickerBody');
+  const summaryBadge = document.getElementById('ccPickerSummaryBadge');
+  const arrow = document.getElementById('ccPickerArrow');
+  const listEl = document.getElementById('ccPickerTicketsList');
+  if (!box || !body || !listEl) return;
+
+  // Build union pool of institution tickets + any extra selected tickets
+  const poolMap = new Map();
+  ccInstitutionPoolTickets.forEach(t => poolMap.set(String(t.id), t));
+  activeCompletionCardTickets.forEach(t => {
+    if (!poolMap.has(String(t.id))) poolMap.set(String(t.id), t);
+  });
+  const fullPool = Array.from(poolMap.values());
+
+  if (fullPool.length <= 1) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  box.classList.remove('hidden');
+  body.classList.toggle('hidden', !ccPickerExpanded);
+  if (summaryBadge) {
+    summaryBadge.textContent = `נבחרו ${activeCompletionCardTickets.length} מתוך ${fullPool.length}`;
+  }
+  if (arrow) {
+    arrow.textContent = ccPickerExpanded ? 'סגור רשימה ▼' : 'בחר קריאות ◀';
+  }
+
+  if (!ccPickerExpanded) return;
+
+  const q = (document.getElementById('ccPickerSearchInput')?.value || '').trim();
+  const selectedIds = new Set(activeCompletionCardTickets.map(t => String(t.id)));
+
+  let shown = fullPool;
+  if (q) {
+    shown = fullPool.filter(t => safeMatchesSmartSearch(`${t.id} ${t.title} ${t.status} ${t.category || ''} ${t.notes || ''}`, q));
+  }
+
+  if (!shown.length) {
+    listEl.innerHTML = `<div class="bg-white border border-teal-200 rounded-xl p-3 text-center text-xs font-bold text-slate-500">לא נמצאו קריאות תואמות</div>`;
+    return;
+  }
+
+  listEl.innerHTML = shown.map(t => {
+    const idStr = String(t.id);
+    const checked = selectedIds.has(idStr);
+    const hasPic = Boolean(t.photo_before || t.photo_after);
+    return `
+      <div onclick="toggleCcPickerTicket('${escapeAttr(idStr)}')" class="p-2 rounded-xl border-2 cursor-pointer transition flex items-start gap-2 ${checked ? 'bg-white border-teal-600 shadow-2xs' : 'bg-white/70 border-slate-200 hover:border-teal-300'}">
+        <input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleCcPickerTicket('${escapeAttr(idStr)}')" class="mt-0.5 w-4 h-4 accent-teal-700 shrink-0 cursor-pointer" />
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center justify-between gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">${escapeHtml(t.id)}${hasPic ? ' 📷' : ''}</span>
+            ${statusBadge(t.status)}
+          </div>
+          <div class="text-xs font-extrabold text-slate-900 mt-0.5 leading-snug">${escapeHtml(t.title)}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function toggleCcPickerTicket(ticketId) {
+  const idStr = String(ticketId);
+  const existsIdx = activeCompletionCardTickets.findIndex(t => String(t.id) === idStr);
+  if (existsIdx >= 0) {
+    activeCompletionCardTickets.splice(existsIdx, 1);
+  } else {
+    const found = ccDraftOverridesById.get(idStr)
+      || ccInstitutionPoolTickets.find(t => String(t.id) === idStr)
+      || tickets.find(t => String(t.id) === idStr);
+    if (found) activeCompletionCardTickets.push({ ...found });
+  }
+  syncCompletionCardControlsUi(false);
+  renderCcMultiPicker();
+  renderCompletionCardPreview();
+}
+
+function selectCcPickerPreset(mode) {
+  const pool = ccInstitutionPoolTickets.length ? ccInstitutionPoolTickets : activeCompletionCardTickets;
+  if (mode === 'done') {
+    const doneOnes = pool.filter(t => t.status === 'טופלה');
+    activeCompletionCardTickets = doneOnes.map(t => ({ ...t }));
+  } else if (mode === 'all') {
+    activeCompletionCardTickets = pool.map(t => ({ ...t }));
+  } else if (mode === 'primary') {
+    const primary = pool.find(t => String(t.id) === ccPrimaryTicketId) || pool[0];
+    activeCompletionCardTickets = primary ? [{ ...primary }] : [];
+  } else if (mode === 'none') {
+    activeCompletionCardTickets = [];
+  }
+  syncCompletionCardControlsUi(activeCompletionCardTickets.length <= 1);
+  renderCcMultiPicker();
   renderCompletionCardPreview();
 }
 
 function closeCompletionCardModal() {
   document.getElementById('completionCardModal')?.classList.add('hidden');
-  activeCompletionCardTicket = null;
+  activeCompletionCardTickets = [];
+  ccInstitutionPoolTickets = [];
+  ccDraftOverridesById = new Map();
   flushPendingSyncIfIdle();
 }
 
@@ -2590,19 +2801,48 @@ function wrapCanvasTextLines(ctx, text, maxWidth, maxLines = 4) {
   return lines;
 }
 
-async function renderCompletionCardPreview() {
-  if (!activeCompletionCardTicket) return;
-  const seq = ++_ccRenderSeq;
+function getStatusVisualForCanvas(status) {
+  const map = {
+    'טופלה': { text: '✓ טופלה', bg: '#dcfce7', border: '#86efac', fg: '#065f46', accent: '#10b981' },
+    'בטיפול': { text: 'בטיפול', bg: '#fef3c7', border: '#fcd34d', fg: '#92400e', accent: '#f59e0b' },
+    'ממתין לחלק': { text: 'ממתין לחלק', bg: '#f3e8ff', border: '#d8b4fe', fg: '#581c87', accent: '#7c3aed' },
+    'פתוחה': { text: 'פתוחה', bg: '#e2e8f0', border: '#cbd5e1', fg: '#334155', accent: '#64748b' }
+  };
+  return map[status] || map['פתוחה'];
+}
 
+async function renderCompletionCardPreview() {
+  const seq = ++_ccRenderSeq;
   const loadingEl = document.getElementById('ccLoadingIndicator');
   const previewImg = document.getElementById('ccPreviewImg');
   const canvas = document.getElementById('ccRenderCanvas');
   if (!canvas) return;
 
-  if (loadingEl) loadingEl.classList.remove('hidden');
+  if (!activeCompletionCardTickets.length) {
+    completionCardBlobCache = null;
+    completionCardDataUrlCache = '';
+    if (previewImg) previewImg.classList.add('hidden');
+    if (loadingEl) {
+      loadingEl.textContent = '☑️ סמן לפחות קריאה אחת למעלה כדי להפיק כרטיס ממותג';
+      loadingEl.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (loadingEl) {
+    loadingEl.textContent = '⏳ מעצב את הכרטיס...';
+    loadingEl.classList.remove('hidden');
+  }
   if (previewImg) previewImg.classList.add('hidden');
 
-  const t = activeCompletionCardTicket;
+  if (activeCompletionCardTickets.length === 1) {
+    await renderSingleTicketCompletionCard(activeCompletionCardTickets[0], seq, canvas, loadingEl, previewImg);
+  } else {
+    await renderMultiTicketCompletionCard(activeCompletionCardTickets, seq, canvas, loadingEl, previewImg);
+  }
+}
+
+async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previewImg) {
   const ctxInfo = resolveTicketContext(t);
   const meta = getTicketMeta(t.id);
   const customSummary = (document.getElementById('ccCustomSummaryInput')?.value || '').trim();
@@ -2624,7 +2864,6 @@ async function renderCompletionCardPreview() {
   const PAD = 52;
   const INNER_W = W - PAD * 2;
 
-  // Measure text heights first using scratch context
   const measureCtx = canvas.getContext('2d');
   measureCtx.direction = 'rtl';
 
@@ -2676,11 +2915,10 @@ async function renderCompletionCardPreview() {
   c.fillStyle = grad;
   c.fillRect(0, 0, W, headerH);
 
-  // Subtle decorative accent stripe under header
   c.fillStyle = '#f59e0b';
   c.fillRect(0, headerH - 6, W, 6);
 
-  // Logo White Badge (Top Right)
+  // Logo White Badge
   const logoBoxSize = 118;
   const logoX = W - PAD - logoBoxSize;
   const logoY = 44;
@@ -2700,7 +2938,7 @@ async function renderCompletionCardPreview() {
     c.fillText('🛠️', logoX + logoBoxSize / 2, logoY + 32);
   }
 
-  // Header Brand Text (Right-aligned next to logo)
+  // Header Text
   const textRightX = logoX - 28;
   c.textAlign = 'right';
   c.fillStyle = '#fde68a';
@@ -2718,7 +2956,7 @@ async function renderCompletionCardPreview() {
   c.font = '600 23px Heebo, Arial, sans-serif';
   c.fillText(`מזהה קריאה: ${t.id}   •   תאריך: ${dateLabel}`, textRightX, 148);
 
-  // Status Pill (Top Left inside Header)
+  // Status Pill
   const stConfig = {
     'טופלה': { text: '✓ טופלה והושלמה', bg: '#10b981', fg: '#ffffff' },
     'בטיפול': { text: 'בטיפול בשטח', bg: '#f59e0b', fg: '#0f172a' },
@@ -2727,8 +2965,7 @@ async function renderCompletionCardPreview() {
   }[t.status] || { text: t.status || 'עדכון', bg: '#10b981', fg: '#ffffff' };
 
   c.font = '800 24px Heebo, Arial, sans-serif';
-  const pillTextW = c.measureText(stConfig.text).width;
-  const pillW = pillTextW + 44;
+  const pillW = c.measureText(stConfig.text).width + 44;
   const pillH = 50;
   c.fillStyle = stConfig.bg;
   drawRoundedRectPath(c, PAD, 76, pillW, pillH, 25);
@@ -2747,7 +2984,6 @@ async function renderCompletionCardPreview() {
   c.lineWidth = 2;
   c.stroke();
 
-  // Accent bar on right edge
   c.fillStyle = '#0f766e';
   drawRoundedRectPath(c, W - PAD - 12, y + 20, 12, instCardH - 40, 6);
   c.fill();
@@ -2776,7 +3012,6 @@ async function renderCompletionCardPreview() {
   c.lineWidth = 2;
   c.stroke();
 
-  // Category Pill on Top Right of Fault Card
   const catText = `${t.category || 'כללי'}`;
   c.font = '800 22px Heebo, Arial, sans-serif';
   const catW = c.measureText(catText).width + 34;
@@ -2805,10 +3040,9 @@ async function renderCompletionCardPreview() {
       const gap = 24;
       const boxW = (INNER_W - gap) / 2;
       const boxH = photoBlockH;
-      const rightX = PAD + boxW + gap; // RTL: Before on Right, After on Left!
+      const rightX = PAD + boxW + gap;
       const leftX = PAD;
 
-      // Before Photo (Right)
       c.fillStyle = '#ffffff';
       drawRoundedRectPath(c, rightX, y, boxW, boxH, 24);
       c.fill();
@@ -2823,7 +3057,6 @@ async function renderCompletionCardPreview() {
       c.textAlign = 'center';
       c.fillText('לפני התיקון', rightX + boxW / 2, y + 16);
 
-      // After Photo (Left)
       c.fillStyle = '#ecfdf5';
       drawRoundedRectPath(c, leftX, y, boxW, boxH, 24);
       c.fill();
@@ -2905,7 +3138,7 @@ async function renderCompletionCardPreview() {
     y += matsCardH + 24;
   }
 
-  // 6. Clean Branded Footer
+  // 6. Branded Footer
   c.fillStyle = '#0f172a';
   c.fillRect(0, totalH - footerH, W, footerH);
   c.fillStyle = '#94a3b8';
@@ -2918,10 +3151,399 @@ async function renderCompletionCardPreview() {
   c.textAlign = 'left';
   c.fillText(`${t.id}  |  ${dateLabel}`, PAD, totalH - footerH + 30);
 
-  // Release temporary object URLs
   [logoImg, beforeImg, afterImg].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+  exportCompletionCardCanvas(canvas, seq, loadingEl, previewImg);
+}
 
-  // Export PNG Blob & Preview
+async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingEl, previewImg) {
+  const customSummary = (document.getElementById('ccCustomSummaryInput')?.value || '').trim();
+  const includePhotos = Boolean(document.getElementById('ccShowPhotosToggle')?.checked);
+  const includeMats = Boolean(document.getElementById('ccShowMaterialsToggle')?.checked);
+  const instInfo = resolveCompletionCardSharedInstitution(ticketList);
+
+  const logoPromise = loadImageSafeForCanvas('https://mmmiki10.github.io/perach/icon-512.png');
+  const photoPromises = ticketList.map(t => Promise.all([
+    (includePhotos && t.photo_before) ? loadImageSafeForCanvas(t.photo_before) : Promise.resolve(null),
+    (includePhotos && t.photo_after) ? loadImageSafeForCanvas(t.photo_after) : Promise.resolve(null)
+  ]));
+
+  const [logoImg, photosPerTicket] = await Promise.all([logoPromise, Promise.all(photoPromises)]);
+
+  const revokeAll = () => {
+    if (logoImg && logoImg._objectUrlToRevoke) URL.revokeObjectURL(logoImg._objectUrlToRevoke);
+    photosPerTicket.forEach(pair => {
+      pair.forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+    });
+  };
+
+  if (seq !== _ccRenderSeq) {
+    revokeAll();
+    return;
+  }
+
+  const W = 1080;
+  const PAD = 48;
+  const INNER_W = W - PAD * 2;
+
+  const measureCtx = canvas.getContext('2d');
+  measureCtx.direction = 'rtl';
+
+  const count = ticketList.length;
+  const doneCount = ticketList.filter(t => t.status === 'טופלה').length;
+  const allDone = doneCount === count;
+  const ticketsWithPhotosCount = photosPerTicket.filter(([b, a]) => b || a).length;
+  const rowPhotoH = ticketsWithPhotosCount > 6 ? 185 : 230;
+
+  // Pre-measure every ticket row cleanly
+  const rowSpecs = ticketList.map((t, idx) => {
+    const ctx = resolveTicketContext(t);
+    const stVis = getStatusVisualForCanvas(t.status);
+    const [bImg, aImg] = photosPerTicket[idx];
+    const hasPhoto = Boolean(bImg || aImg);
+
+    measureCtx.font = '800 20px Heebo, Arial, sans-serif';
+    const stPillW = measureCtx.measureText(stVis.text).width + 30;
+
+    // Available width for title between right number circle and left status pill
+    const titleMaxW = INNER_W - 110 - stPillW - 26;
+    measureCtx.font = '800 28px Heebo, Arial, sans-serif';
+    const titleLines = wrapCanvasTextLines(measureCtx, t.title || 'קריאת תחזוקה', titleMaxW, 2);
+
+    const noteText = (t.notes || '').trim();
+    measureCtx.font = '600 22px Heebo, Arial, sans-serif';
+    const noteLines = noteText ? wrapCanvasTextLines(measureCtx, `סיכום: ${noteText}`, INNER_W - 70, 2) : [];
+
+    const cleanMats = (includeMats && Array.isArray(t.materials))
+      ? t.materials.map(m => String(m || '').replace(/^חסר:\s*/, '').trim()).filter(Boolean)
+      : [];
+    measureCtx.font = '700 20px Heebo, Arial, sans-serif';
+    const matLines = cleanMats.length ? wrapCanvasTextLines(measureCtx, `חומרים: ${cleanMats.join(' • ')}`, INNER_W - 70, 2) : [];
+
+    let h = 24 + (titleLines.length * 36) + 32; // top pad + title + meta row
+    if (!instInfo.isSingleInstitution) h += 28;
+    if (noteLines.length) h += 10 + (noteLines.length * 30);
+    if (matLines.length) h += 8 + (matLines.length * 28);
+    if (hasPhoto) h += 14 + rowPhotoH;
+    h += 18; // bottom pad
+
+    return { t, ctx, stVis, stPillW, titleLines, noteLines, matLines, bImg, aImg, hasPhoto, h };
+  });
+
+  measureCtx.font = '600 26px Heebo, Arial, sans-serif';
+  const summaryLines = customSummary ? wrapCanvasTextLines(measureCtx, customSummary, INNER_W - 72, 4) : [];
+
+  const headerH = 210;
+  const instCardH = 142;
+  const summaryCardH = summaryLines.length ? (78 + summaryLines.length * 36) : 0;
+  const footerH = 88;
+  const rowsGap = 16;
+  const totalRowsH = rowSpecs.reduce((sum, r) => sum + r.h, 0) + Math.max(0, rowSpecs.length - 1) * rowsGap;
+
+  let totalH = headerH + 30 + instCardH + 24 + totalRowsH + 24;
+  if (summaryCardH) totalH += summaryCardH + 24;
+  totalH += footerH + 16;
+
+  canvas.width = W;
+  canvas.height = totalH;
+  const c = canvas.getContext('2d');
+  c.direction = 'rtl';
+  c.textBaseline = 'top';
+
+  // Background
+  c.fillStyle = '#f1f5f9';
+  c.fillRect(0, 0, W, totalH);
+
+  // Header Gradient
+  const grad = c.createLinearGradient(W, 0, 0, headerH);
+  grad.addColorStop(0, '#0f766e');
+  grad.addColorStop(0.55, '#0d9488');
+  grad.addColorStop(1, '#047857');
+  c.fillStyle = grad;
+  c.fillRect(0, 0, W, headerH);
+
+  c.fillStyle = '#f59e0b';
+  c.fillRect(0, headerH - 6, W, 6);
+
+  // Logo White Badge (Top Right)
+  const logoBoxSize = 118;
+  const logoX = W - PAD - logoBoxSize;
+  const logoY = 44;
+  c.fillStyle = '#ffffff';
+  drawRoundedRectPath(c, logoX, logoY, logoBoxSize, logoBoxSize, 26);
+  c.fill();
+  if (logoImg) {
+    c.save();
+    drawRoundedRectPath(c, logoX + 10, logoY + 10, logoBoxSize - 20, logoBoxSize - 20, 18);
+    c.clip();
+    c.drawImage(logoImg, logoX + 10, logoY + 10, logoBoxSize - 20, logoBoxSize - 20);
+    c.restore();
+  }
+
+  const todayLabel = new Date().toLocaleDateString('he-IL');
+  const textRightX = logoX - 26;
+  c.textAlign = 'right';
+  c.fillStyle = '#fde68a';
+  c.font = '800 23px Heebo, Arial, sans-serif';
+  c.fillText('עמותת פרח • מחלקת תחזוקה ותפעול', textRightX, 48);
+
+  c.fillStyle = '#ffffff';
+  c.font = '800 42px Heebo, Arial, sans-serif';
+  c.fillText(allDone ? 'סיכום ביצוע וסגירת עבודות' : 'דוח סטטוס וביצוע עבודות', textRightX, 86);
+
+  const breakdownParts = [];
+  if (doneCount > 0) breakdownParts.push(`${doneCount} טופלו`);
+  const activeCount = count - doneCount;
+  if (activeCount > 0) breakdownParts.push(`${activeCount} בתהליך / פתוחות`);
+  c.fillStyle = 'rgba(255,255,255,0.9)';
+  c.font = '600 22px Heebo, Arial, sans-serif';
+  c.fillText(`סה״כ ${count} קריאות (${breakdownParts.join(' • ')})   •   ${todayLabel}`, textRightX, 146);
+
+  // Top-Left Count Status Pill
+  const topPillText = allDone ? `✓ ${count} עבודות הושלמו` : `${count} קריאות נבחרות`;
+  c.font = '800 23px Heebo, Arial, sans-serif';
+  const topPillW = c.measureText(topPillText).width + 42;
+  c.fillStyle = allDone ? '#10b981' : '#f59e0b';
+  drawRoundedRectPath(c, PAD, 76, topPillW, 48, 24);
+  c.fill();
+  c.fillStyle = allDone ? '#ffffff' : '#0f172a';
+  c.textAlign = 'center';
+  c.fillText(topPillText, PAD + topPillW / 2, 87);
+
+  let y = headerH + 30;
+
+  // Shared Institution Card
+  c.fillStyle = '#ffffff';
+  drawRoundedRectPath(c, PAD, y, INNER_W, instCardH, 24);
+  c.fill();
+  c.strokeStyle = '#cbd5e1';
+  c.lineWidth = 2;
+  c.stroke();
+
+  c.fillStyle = '#0f766e';
+  drawRoundedRectPath(c, W - PAD - 12, y + 18, 12, instCardH - 36, 6);
+  c.fill();
+
+  c.textAlign = 'right';
+  c.fillStyle = '#0f766e';
+  c.font = '800 21px Heebo, Arial, sans-serif';
+  c.fillText(instInfo.isSingleInstitution ? 'המוסד המטופל' : 'סיכום מרוכז', W - PAD - 32, y + 20);
+
+  c.fillStyle = '#0f172a';
+  c.font = '800 35px Heebo, Arial, sans-serif';
+  c.fillText(instInfo.label, W - PAD - 32, y + 54);
+
+  c.fillStyle = '#475569';
+  c.font = '600 23px Heebo, Arial, sans-serif';
+  c.fillText(instInfo.addrLine, W - PAD - 32, y + 100);
+
+  y += instCardH + 24;
+
+  // Numbered Ticket Cards
+  rowSpecs.forEach((spec, idx) => {
+    const { t, ctx, stVis, stPillW, titleLines, noteLines, matLines, bImg, aImg, hasPhoto, h } = spec;
+
+    // Card Background
+    c.fillStyle = '#ffffff';
+    drawRoundedRectPath(c, PAD, y, INNER_W, h, 20);
+    c.fill();
+    c.strokeStyle = '#cbd5e1';
+    c.lineWidth = 1.8;
+    c.stroke();
+
+    // Right status accent stripe
+    c.fillStyle = stVis.accent;
+    drawRoundedRectPath(c, W - PAD - 10, y + 14, 10, h - 28, 5);
+    c.fill();
+
+    // Number Circle Badge (Right)
+    const numSize = 44;
+    const numX = W - PAD - 24 - numSize;
+    const numY = y + 20;
+    c.fillStyle = stVis.accent;
+    drawRoundedRectPath(c, numX, numY, numSize, numSize, 14);
+    c.fill();
+    c.fillStyle = '#ffffff';
+    c.font = '800 24px Heebo, Arial, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(String(idx + 1), numX + numSize / 2, numY + 10);
+
+    // Status Pill (Left)
+    const pillX = PAD + 20;
+    const pillY = y + 20;
+    c.fillStyle = stVis.bg;
+    drawRoundedRectPath(c, pillX, pillY, stPillW, 36, 18);
+    c.fill();
+    c.strokeStyle = stVis.border;
+    c.lineWidth = 1.5;
+    c.stroke();
+    c.fillStyle = stVis.fg;
+    c.font = '800 20px Heebo, Arial, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(stVis.text, pillX + stPillW / 2, pillY + 7);
+
+    // Title Lines
+    const textRight = numX - 18;
+    c.textAlign = 'right';
+    c.fillStyle = '#0f172a';
+    c.font = '800 28px Heebo, Arial, sans-serif';
+    let curY = y + 22;
+    titleLines.forEach(line => {
+      c.fillText(line, textRight, curY);
+      curY += 36;
+    });
+
+    // Meta line (ID + Category + Closed/Opened date)
+    const meta = getTicketMeta(t.id);
+    const metaDate = (t.status === 'טופלה' && meta && meta.closed_at)
+      ? `נסגרה ${formatDateOnlyShortHe(meta.closed_at)}`
+      : (t.created_at ? `נפתחה ${formatDateOnlyShortHe(t.created_at)}` : '');
+    const metaParts = [t.id, t.category || 'כללי'];
+    if (metaDate) metaParts.push(metaDate);
+    c.fillStyle = '#64748b';
+    c.font = '700 19px Heebo, Arial, sans-serif';
+    c.fillText(metaParts.join('  •  '), textRight, curY + 2);
+    curY += 30;
+
+    // Institution tag if multi-institution card
+    if (!instInfo.isSingleInstitution) {
+      c.fillStyle = '#0f766e';
+      c.font = '800 20px Heebo, Arial, sans-serif';
+      c.fillText(`מוסד: ${gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town)}`, textRight, curY);
+      curY += 28;
+    }
+
+    // Execution Note
+    if (noteLines.length) {
+      curY += 8;
+      c.fillStyle = '#065f46';
+      c.font = '600 22px Heebo, Arial, sans-serif';
+      noteLines.forEach(line => {
+        c.fillText(line, W - PAD - 30, curY);
+        curY += 30;
+      });
+    }
+
+    // Materials Line
+    if (matLines.length) {
+      curY += 6;
+      c.fillStyle = '#475569';
+      c.font = '700 20px Heebo, Arial, sans-serif';
+      matLines.forEach(line => {
+        c.fillText(line, W - PAD - 30, curY);
+        curY += 28;
+      });
+    }
+
+    // Compact Before/After Photos Strip
+    if (hasPhoto) {
+      curY += 12;
+      const stripX = PAD + 24;
+      const stripW = INNER_W - 54;
+      if (bImg && aImg) {
+        const gap = 16;
+        const halfW = (stripW - gap) / 2;
+        const rightBoxX = stripX + halfW + gap;
+        const leftBoxX = stripX;
+
+        drawImageCoverRounded(c, bImg, rightBoxX, curY, halfW, rowPhotoH, 14);
+        c.strokeStyle = '#cbd5e1';
+        c.lineWidth = 2;
+        drawRoundedRectPath(c, rightBoxX, curY, halfW, rowPhotoH, 14);
+        c.stroke();
+
+        // Label tag "לפני"
+        c.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        drawRoundedRectPath(c, rightBoxX + halfW - 86, curY + 10, 76, 30, 10);
+        c.fill();
+        c.fillStyle = '#ffffff';
+        c.font = '800 18px Heebo, Arial, sans-serif';
+        c.textAlign = 'center';
+        c.fillText('לפני', rightBoxX + halfW - 48, curY + 15);
+
+        drawImageCoverRounded(c, aImg, leftBoxX, curY, halfW, rowPhotoH, 14);
+        c.strokeStyle = '#10b981';
+        c.lineWidth = 2.5;
+        drawRoundedRectPath(c, leftBoxX, curY, halfW, rowPhotoH, 14);
+        c.stroke();
+
+        // Label tag "אחרי ✓"
+        c.fillStyle = 'rgba(4, 120, 87, 0.9)';
+        drawRoundedRectPath(c, leftBoxX + halfW - 96, curY + 10, 86, 30, 10);
+        c.fill();
+        c.fillStyle = '#ffffff';
+        c.font = '800 18px Heebo, Arial, sans-serif';
+        c.textAlign = 'center';
+        c.fillText('אחרי ✓', leftBoxX + halfW - 53, curY + 15);
+      } else {
+        const singleImg = aImg || bImg;
+        const isAfter = Boolean(aImg);
+        drawImageCoverRounded(c, singleImg, stripX, curY, stripW, rowPhotoH, 14);
+        c.strokeStyle = isAfter ? '#10b981' : '#cbd5e1';
+        c.lineWidth = isAfter ? 2.5 : 2;
+        drawRoundedRectPath(c, stripX, curY, stripW, rowPhotoH, 14);
+        c.stroke();
+
+        const tagLbl = isAfter ? 'אחרי התיקון ✓' : 'לפני התיקון';
+        const tagW = isAfter ? 142 : 126;
+        c.fillStyle = isAfter ? 'rgba(4, 120, 87, 0.9)' : 'rgba(15, 23, 42, 0.78)';
+        drawRoundedRectPath(c, stripX + stripW - tagW - 10, curY + 10, tagW, 30, 10);
+        c.fill();
+        c.fillStyle = '#ffffff';
+        c.font = '800 18px Heebo, Arial, sans-serif';
+        c.textAlign = 'center';
+        c.fillText(tagLbl, stripX + stripW - tagW / 2 - 10, curY + 15);
+      }
+    }
+
+    y += h + rowsGap;
+  });
+
+  y += 8;
+
+  // General Summary Card (if filled)
+  if (summaryCardH) {
+    c.fillStyle = '#ecfdf5';
+    drawRoundedRectPath(c, PAD, y, INNER_W, summaryCardH, 20);
+    c.fill();
+    c.strokeStyle = '#a7f3d0';
+    c.lineWidth = 2;
+    c.stroke();
+
+    c.fillStyle = '#059669';
+    drawRoundedRectPath(c, W - PAD - 10, y + 16, 10, summaryCardH - 32, 5);
+    c.fill();
+
+    c.textAlign = 'right';
+    c.fillStyle = '#065f46';
+    c.font = '800 23px Heebo, Arial, sans-serif';
+    c.fillText('סיכום כללי:', W - PAD - 30, y + 20);
+
+    c.fillStyle = '#0f172a';
+    c.font = '600 26px Heebo, Arial, sans-serif';
+    summaryLines.forEach((line, idx) => {
+      c.fillText(line, W - PAD - 30, y + 54 + idx * 36);
+    });
+    y += summaryCardH + 24;
+  }
+
+  // Branded Footer
+  c.fillStyle = '#0f172a';
+  c.fillRect(0, totalH - footerH, W, footerH);
+  c.fillStyle = '#94a3b8';
+  c.font = '700 22px Heebo, Arial, sans-serif';
+  c.textAlign = 'right';
+  c.fillText('עמותת פרח • שירות ותחזוקה למוסדות החינוך', W - PAD, totalH - footerH + 30);
+
+  c.fillStyle = '#fde68a';
+  c.font = '800 22px Heebo, Arial, sans-serif';
+  c.textAlign = 'left';
+  c.fillText(`${count} קריאות  |  ${todayLabel}`, PAD, totalH - footerH + 30);
+
+  revokeAll();
+  exportCompletionCardCanvas(canvas, seq, loadingEl, previewImg);
+}
+
+function exportCompletionCardCanvas(canvas, seq, loadingEl, previewImg) {
   try {
     const dataUrl = canvas.toDataURL('image/png');
     completionCardDataUrlCache = dataUrl;
@@ -2941,26 +3563,37 @@ async function renderCompletionCardPreview() {
 }
 
 function buildCompletionCardCaptionText() {
-  if (!activeCompletionCardTicket) return '';
-  const t = activeCompletionCardTicket;
-  const ctx = resolveTicketContext(t);
+  if (!activeCompletionCardTickets.length) return '';
   const customSummary = (document.getElementById('ccCustomSummaryInput')?.value || '').trim();
-  const instLabel = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
-  const stIcon = getStatusIconForWa(t.status);
-  const lines = [
-    `*${t.status === 'טופלה' ? 'אישור ביצוע תחזוקה ✅' : 'עדכון תחזוקה 🛠️'} • עמותת פרח*`,
-    `🏫 *מוסד:* ${instLabel}`,
-    `🔧 *תקלה:* ${t.title}`,
-    `${stIcon} *סטטוס:* ${t.status}`
-  ];
-  if (customSummary) lines.push(`📝 *סיכום:* ${customSummary}`);
-  return lines.join('\n');
+
+  if (activeCompletionCardTickets.length === 1) {
+    const t = activeCompletionCardTickets[0];
+    const ctx = resolveTicketContext(t);
+    const instLabel = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
+    const stIcon = getStatusIconForWa(t.status);
+    const lines = [
+      `*${t.status === 'טופלה' ? 'אישור ביצוע תחזוקה ✅' : 'עדכון תחזוקה 🛠️'} • עמותת פרח*`,
+      `🏫 *מוסד:* ${instLabel}`,
+      `🔧 *תקלה:* ${t.title}`,
+      `${stIcon} *סטטוס:* ${t.status}`
+    ];
+    if (customSummary) lines.push(`📝 *סיכום:* ${customSummary}`);
+    return lines.join('\n');
+  }
+
+  const baseMulti = buildMultiTicketsWhatsAppMessage(activeCompletionCardTickets);
+  if (customSummary) {
+    return `${baseMulti}\n📝 *סיכום כללי:* ${customSummary}`;
+  }
+  return baseMulti;
 }
 
 async function shareCompletionCardNative() {
-  if (!activeCompletionCardTicket) return;
+  if (!activeCompletionCardTickets.length) return;
   const caption = buildCompletionCardCaptionText();
-  const fileName = `perach-${activeCompletionCardTicket.id || 'work'}.png`;
+  const fileName = activeCompletionCardTickets.length === 1
+    ? `perach-${activeCompletionCardTickets[0].id || 'work'}.png`
+    : `perach-summary-${activeCompletionCardTickets.length}-tickets.png`;
 
   let blob = completionCardBlobCache;
   if (!blob && completionCardDataUrlCache) {
@@ -2985,7 +3618,6 @@ async function shareCompletionCardNative() {
     }
   }
 
-  // Fallback for desktop / browsers without Web Share Files API: download PNG + open WhatsApp
   downloadCompletionCardPng();
   const hintEl = document.getElementById('ccShareHintText');
   if (hintEl) {
@@ -2995,20 +3627,25 @@ async function shareCompletionCardNative() {
 }
 
 function sendCompletionCardWhatsAppText() {
-  if (!activeCompletionCardTicket) return;
-  const ctx = resolveTicketContext(activeCompletionCardTicket);
-  const waPhone = (ctx.garden && ctx.garden.contact_phone)
-    ? normalizeIsraeliPhoneForWa(ctx.garden.contact_phone)
+  if (!activeCompletionCardTickets.length) return;
+  const instInfo = resolveCompletionCardSharedInstitution(activeCompletionCardTickets);
+  const waPhone = (instInfo.singleGarden && instInfo.singleGarden.contact_phone)
+    ? normalizeIsraeliPhoneForWa(instInfo.singleGarden.contact_phone)
     : '';
-  const msg = buildCompletionCardCaptionText() + `\n\n🔗 *למעקב באפליקציה:* ${safeGetAppBaseUrl()}`;
+  let msg = buildCompletionCardCaptionText();
+  if (activeCompletionCardTickets.length === 1) {
+    msg += `\n\n🔗 *למעקב באפליקציה:* ${safeGetAppBaseUrl()}`;
+  }
   openWhatsAppUrlSafe(msg, waPhone);
 }
 
 function downloadCompletionCardPng() {
-  if (!completionCardDataUrlCache || !activeCompletionCardTicket) return;
+  if (!completionCardDataUrlCache || !activeCompletionCardTickets.length) return;
   const a = document.createElement('a');
   a.href = completionCardDataUrlCache;
-  a.download = `perach-service-card-${activeCompletionCardTicket.id || 'ticket'}.png`;
+  a.download = activeCompletionCardTickets.length === 1
+    ? `perach-service-card-${activeCompletionCardTickets[0].id || 'ticket'}.png`
+    : `perach-service-summary-${activeCompletionCardTickets.length}-tickets.png`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -4795,6 +5432,7 @@ function renderMultiWhatsAppTicketsList() {
   const countText = document.getElementById('wmrFilteredCountText');
   const badge = document.getElementById('wmrSelectedCountBadge');
   const sendBtn = document.getElementById('wmrSendBtn');
+  const cardBtn = document.getElementById('wmrBrandedCardBtn');
   if (!container) return;
 
   // Prune any IDs that no longer exist
@@ -4808,14 +5446,23 @@ function renderMultiWhatsAppTicketsList() {
 
   if (badge) badge.textContent = `${selCount} נבחרו`;
   if (countText) countText.textContent = `מציג ${filtered.length} קריאות`;
+  if (cardBtn) {
+    cardBtn.disabled = selCount === 0;
+    cardBtn.textContent = selCount > 0
+      ? `🖼️ כרטיס ממותג (${selCount})`
+      : '🖼️ כרטיס ממותג';
+    cardBtn.className = selCount > 0
+      ? 'flex-1 min-w-[140px] bg-gradient-to-l from-teal-800 to-emerald-700 hover:opacity-95 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-3.5 rounded-xl shadow transition'
+      : 'flex-1 min-w-[140px] bg-slate-200 text-slate-500 font-extrabold text-xs sm:text-sm py-3 px-3.5 rounded-xl cursor-not-allowed';
+  }
   if (sendBtn) {
     sendBtn.disabled = selCount === 0;
     sendBtn.textContent = selCount > 0
-      ? `💬 שלח לוואטסאפ (${selCount} ${selCount === 1 ? 'קריאה' : 'קריאות'})`
-      : '💬 בחר לפחות קריאה אחת לשליחה';
+      ? `💬 שלח טקסט (${selCount})`
+      : '💬 בחר לפחות קריאה אחת';
     sendBtn.className = selCount > 0
-      ? 'flex-1 min-w-[160px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl shadow transition'
-      : 'flex-1 min-w-[160px] bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl cursor-not-allowed';
+      ? 'flex-1 min-w-[140px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-3.5 rounded-xl shadow transition'
+      : 'flex-1 min-w-[140px] bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 px-3.5 rounded-xl cursor-not-allowed';
   }
 
   if (!filtered.length) {
@@ -4874,11 +5521,37 @@ function selectAllFilteredMultiWa() {
   refreshMultiWaMessagePreview(true);
 }
 
+function selectDoneFilteredMultiWa() {
+  const filtered = getFilteredTicketsForMultiWa().filter(t => t.status === 'טופלה');
+  wmrSelectedIds.clear();
+  filtered.forEach(t => wmrSelectedIds.add(t.id));
+  wmrUserEditedPreview = false;
+  renderMultiWhatsAppTicketsList();
+  refreshMultiWaMessagePreview(true);
+}
+
 function clearAllMultiWaSelection() {
   wmrSelectedIds.clear();
   wmrUserEditedPreview = false;
   renderMultiWhatsAppTicketsList();
   refreshMultiWaMessagePreview(true);
+}
+
+function openCompletionCardFromMultiWa() {
+  const selectedTickets = tickets
+    .filter(t => wmrSelectedIds.has(t.id))
+    .map(getEffectiveTicketForMultiWa);
+  if (!selectedTickets.length) return;
+
+  ccDraftOverridesById = new Map();
+  if (wmrDraftTicketOverride) {
+    ccDraftOverridesById.set(String(wmrDraftTicketOverride.id), { ...wmrDraftTicketOverride });
+  }
+  closeMultiWhatsAppReportModal();
+  openCompletionCardModalMultiple(selectedTickets, {
+    primaryId: String(selectedTickets[0].id),
+    autoExpandPicker: false
+  });
 }
 
 function buildMultiTicketsWhatsAppMessage(ticketArray) {
