@@ -1366,7 +1366,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <input id="ntQuickSearch" type="text" oninput="debounceUi('ntQuickSearch', populateNewTicketGardens, 100)" placeholder="🔍 חיפוש מהיר לפי שם מוסד (גם ללא כתובת), יישוב או כתובת..." class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none" />
           <div id="ntSearchResultsList" class="hidden space-y-1 max-h-48 overflow-y-auto bg-slate-50 border border-teal-200 rounded-xl p-1.5"></div>
-          <select id="ntGardenSelect" onchange="onGardenSelectChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900"></select>
+          <select id="ntGardenSelect" required onchange="onGardenSelectChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900"></select>
           <input id="ntCustomGarden" placeholder="הקלד שם מוסד חדש..." class="hidden mt-2 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold" />
         </div>
 
@@ -1401,13 +1401,13 @@ NOTIFY pgrst, 'reload schema';</pre>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">תחום תקלה</label>
             <select id="ntCategory" onchange="checkNewTicketDuplicates()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold">
+              <option value="כללי" selected>כללי</option>
               <option value="אינסטלציה">אינסטלציה</option>
               <option value="חשמל">חשמל</option>
               <option value="מיזוג">מיזוג אוויר</option>
               <option value="מסגרות ובנייה">מסגרות ובנייה</option>
               <option value="נגרות ואלומיניום">נגרות ואלומיניום</option>
               <option value="בטיחות וחצר">בטיחות וחצר</option>
-              <option value="כללי">כללי</option>
             </select>
           </div>
           <div>
@@ -2087,7 +2087,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 29)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 30)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -2543,8 +2543,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v29"></script>
-  <script src="app-features.js?v=perach-split-v29"></script>
+  <script src="app-core.js?v=perach-split-v30"></script>
+  <script src="app-features.js?v=perach-split-v30"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">

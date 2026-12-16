@@ -1,4 +1,4 @@
-// Perach App Core v29
+// Perach App Core v30
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -2774,20 +2774,31 @@ function syncDirectoryControls() {
   }
 
   if (!isTicketModalOpen) {
-    const ntReg = document.getElementById('ntRegion');
-    ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    populateNewTicketRegions('ALL');
     populateNewTicketTowns('ALL');
     populateNewTicketGardens();
   }
 }
 
+function populateNewTicketRegions(selectedRegion = 'ALL') {
+  const ntReg = document.getElementById('ntRegion');
+  if (!ntReg) return;
+  const regions = getAllRegions();
+  ntReg.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+    regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+  ntReg.value = (selectedRegion && selectedRegion !== 'ALL' && regions.includes(selectedRegion))
+    ? selectedRegion
+    : 'ALL';
+}
+
 function populateNewTicketTowns(preferredTown = 'ALL') {
-  const ntReg = document.getElementById('ntRegion')?.value || '';
+  const ntReg = document.getElementById('ntRegion')?.value || 'ALL';
+  const isSpecificReg = Boolean(ntReg && ntReg !== 'ALL');
   const townSel = document.getElementById('ntTownSelect');
   const townInp = document.getElementById('ntTown');
   if (!townSel) return;
 
-  const regionGardens = getAllSearchableGardens().filter(g => !ntReg || g.region === ntReg);
+  const regionGardens = getAllSearchableGardens().filter(g => !isSpecificReg || g.region === ntReg);
   const townCounts = new Map();
   regionGardens.forEach(g => {
     const t = String(g.town || '').trim();
@@ -2796,9 +2807,12 @@ function populateNewTicketTowns(preferredTown = 'ALL') {
   });
 
   const sortedTowns = Array.from(townCounts.keys()).sort((a, b) => a.localeCompare(b, 'he'));
+  const allTownsLabel = isSpecificReg
+    ? `כל היישובים באזור (${sortedTowns.length})`
+    : `כל היישובים (${sortedTowns.length})`;
 
   townSel.innerHTML =
-    `<option value="ALL">כל היישובים באזור (${sortedTowns.length})</option>` +
+    `<option value="ALL">${allTownsLabel}</option>` +
     sortedTowns.map(t => `<option value="${escapeAttr(t)}">${escapeHtml(t)} (${townCounts.get(t)})</option>`).join('') +
     `<option value="__CUSTOM__">+ הקלד יישוב אחר...</option>`;
 
@@ -2885,7 +2899,8 @@ function renderNewTicketQuickResultsList(selectedId = '') {
     return;
   }
 
-  const ntReg = document.getElementById('ntRegion')?.value || '';
+  const ntReg = document.getElementById('ntRegion')?.value || 'ALL';
+  const isSpecificReg = Boolean(ntReg && ntReg !== 'ALL');
   if (!_lastNtQuickResults.length) {
     resultsBox.innerHTML = `
       <div class="px-2.5 py-2 text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg leading-snug">
@@ -2898,7 +2913,7 @@ function renderNewTicketQuickResultsList(selectedId = '') {
 
   resultsBox.innerHTML = _lastNtQuickResults.slice(0, 12).map(g => {
     const isSelected = g.id === selectedId;
-    const isOtherRegion = Boolean(ntReg && g.region && g.region !== ntReg);
+    const showRegionTag = Boolean(g.region && (!isSpecificReg || g.region !== ntReg));
     const hasAddr = Boolean((g.address && g.address.trim()) || (typeof g.lat === 'number' && typeof g.lng === 'number'));
     return `
       <button type="button" onclick="pickNewTicketGardenFromSearch('${escapeAttr(g.id)}')" class="w-full text-right px-2.5 py-2 rounded-lg border transition flex items-center justify-between gap-2 ${isSelected ? 'bg-teal-50 border-teal-600 shadow-2xs' : 'bg-white border-slate-200 hover:border-teal-400'}">
@@ -2906,7 +2921,7 @@ function renderNewTicketQuickResultsList(selectedId = '') {
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(gardenDisplayTitle(g))}</span>
             ${!hasAddr ? '<span class="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.2 rounded">ללא כתובת</span>' : ''}
-            ${isOtherRegion ? `<span class="text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200 px-1.5 py-0.2 rounded">🗺️ ${escapeHtml(g.region)}</span>` : ''}
+            ${showRegionTag ? `<span class="text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200 px-1.5 py-0.2 rounded">🗺️ ${escapeHtml(g.region)}</span>` : ''}
           </div>
           <div class="text-[10px] font-semibold text-slate-500 mt-0.5 truncate">📍 ${escapeHtml(formatGardenAddressInline(g, g.town))}</div>
         </div>
@@ -2918,7 +2933,8 @@ function renderNewTicketQuickResultsList(selectedId = '') {
 }
 
 function populateNewTicketGardens(preferredGardenId = null) {
-  const ntReg = document.getElementById('ntRegion')?.value || '';
+  const ntReg = document.getElementById('ntRegion')?.value || 'ALL';
+  const isSpecificReg = Boolean(ntReg && ntReg !== 'ALL');
   const townSelVal = document.getElementById('ntTownSelect')?.value || 'ALL';
   const customTownVal = (townSelVal === '__CUSTOM__') ? (document.getElementById('ntTown')?.value || '').trim() : '';
   const quickQRaw = (document.getElementById('ntQuickSearch')?.value || '').trim();
@@ -2929,9 +2945,9 @@ function populateNewTicketGardens(preferredGardenId = null) {
   if (!ntGardenSel) return;
 
   const allSearchable = getAllSearchableGardens();
-  let listToUse = allSearchable.filter(g => !ntReg || g.region === ntReg);
+  let listToUse = allSearchable.filter(g => !isSpecificReg || g.region === ntReg);
   let activeTownLabel = '';
-  let searchedNationwide = false;
+  let searchedNationwide = !isSpecificReg;
 
   if (quickQ) {
     // Search across ALL institutions (with OR without addresses, with OR without towns, current region + nationwide)
@@ -2940,10 +2956,9 @@ function populateNewTicketGardens(preferredGardenId = null) {
 
     const matchedAll = allSearchable.filter(matchFull);
     const scoreGarden = (g) => {
-      const inReg = (!ntReg || g.region === ntReg) ? 1 : 0;
+      const inReg = (!isSpecificReg || g.region === ntReg) ? 1 : 0;
       const inTown = (townSelVal && townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__' && g.town === townSelVal) ? 1 : 0;
       const nameHit = matchNameOnly(g) ? 1 : 0;
-      // Rank: 1) name match in current region/town, 2) name match anywhere, 3) town/address match in current region, 4) other
       return (nameHit * 100) + (inReg * 40) + (inTown * 20);
     };
 
@@ -2953,7 +2968,7 @@ function populateNewTicketGardens(preferredGardenId = null) {
       return gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he');
     });
 
-    if (listToUse.some(g => ntReg && g.region && g.region !== ntReg)) {
+    if (listToUse.some(g => isSpecificReg && g.region && g.region !== ntReg)) {
       searchedNationwide = true;
     }
     activeTownLabel = '';
@@ -2974,11 +2989,13 @@ function populateNewTicketGardens(preferredGardenId = null) {
   }
 
   if (gardenLbl) {
-    gardenLbl.textContent = searchedNationwide
+    gardenLbl.textContent = quickQ && searchedNationwide
       ? `תוצאות חיפוש מכל הארץ (${listToUse.length}) *`
       : (activeTownLabel
           ? `בחר מוסד ב${activeTownLabel} (${listToUse.length}) *`
-          : `בחר מוסד (${listToUse.length}) *`);
+          : (isSpecificReg
+              ? `בחר מוסד באזור ${ntReg} (${listToUse.length}) *`
+              : `בחר מוסד — כל הארץ (${listToUse.length}) *`));
   }
   if (townBadge) {
     if (activeTownLabel) {
@@ -2993,15 +3010,21 @@ function populateNewTicketGardens(preferredGardenId = null) {
     ntGardenSel.innerHTML = `<option value="__CUSTOM__">לא נמצא מוסד תואם — הקלד שם מוסד חדש...</option>`;
     ntGardenSel.value = '__CUSTOM__';
   } else {
-    ntGardenSel.innerHTML = listToUse.map(g => {
-      const regTag = (searchedNationwide && g.region) ? ` [${g.region}]` : '';
-      return `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}${escapeHtml(regTag)}</option>`;
-    }).join('') + `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
+    const showRegSuffix = !isSpecificReg || searchedNationwide;
+    ntGardenSel.innerHTML =
+      `<option value="">-- נא לבחור מוסד --</option>` +
+      listToUse.map(g => {
+        const regTag = (showRegSuffix && g.region) ? ` [${g.region}]` : '';
+        return `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}${escapeHtml(regTag)}</option>`;
+      }).join('') +
+      `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
 
     if (preferredGardenId === '__CUSTOM__') {
       ntGardenSel.value = '__CUSTOM__';
     } else if (preferredGardenId && listToUse.some(g => g.id === preferredGardenId)) {
       ntGardenSel.value = preferredGardenId;
+    } else {
+      ntGardenSel.value = '';
     }
   }
 
@@ -3022,6 +3045,7 @@ function syncNewTicketRegionalAssignee() {
   const regSel = document.getElementById('ntRegion');
   const assignedSel = document.getElementById('ntAssigned');
   if (!regSel || !assignedSel) return;
+  if (!regSel.value || regSel.value === 'ALL') return;
   const defaultAssignee = getRegionalAssignee(regSel.value);
   if (staffList.includes(defaultAssignee)) {
     assignedSel.value = defaultAssignee;
@@ -3046,10 +3070,21 @@ function onGardenSelectChange() {
   const regSel = document.getElementById('ntRegion');
   if (!sel) return;
 
-  if (sel.value === '__CUSTOM__') {
+  if (!sel.value) {
+    customInp.classList.add('hidden');
+    customInp.required = false;
+    addrInp.value = '';
+    if (addrWrap) {
+      if (isManagerMode()) addrWrap.classList.remove('hidden');
+      else addrWrap.classList.add('hidden');
+    }
+    if (townSel && townInp && townSel.value !== '__CUSTOM__') {
+      townInp.classList.add('hidden');
+      townInp.required = false;
+    }
+  } else if (sel.value === '__CUSTOM__') {
     customInp.classList.remove('hidden');
     customInp.required = true;
-    // Auto-fill custom garden input from search query if empty so user doesn't have to re-type
     const typedSearch = (document.getElementById('ntQuickSearch')?.value || '').trim();
     if (typedSearch && !customInp.value.trim()) {
       customInp.value = typedSearch;
@@ -3075,6 +3110,9 @@ function onGardenSelectChange() {
     }
     const g = getAllSearchableGardens().find(x => x.id === sel.value);
     if (g) {
+      if (townSel && g.town && Array.from(townSel.options).some(o => o.value === g.town)) {
+        townSel.value = g.town;
+      }
       if (townInp) {
         townInp.value = (g.town && g.town !== 'כללי') ? g.town : '';
         if (!townSel || townSel.value !== '__CUSTOM__') {
@@ -3083,7 +3121,9 @@ function onGardenSelectChange() {
         }
       }
       addrInp.value = g.address || '';
-      if (g.region && regSel) regSel.value = g.region;
+      if (g.region && regSel && Array.from(regSel.options).some(o => o.value === g.region)) {
+        regSel.value = g.region;
+      }
       syncNewTicketRegionalAssignee();
     }
   }

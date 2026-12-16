@@ -1,4 +1,4 @@
-// Perach App Features v29
+// Perach App Features v30
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -343,12 +343,7 @@ function analyzeWhatsAppText() {
 function openPreFilledNewTicketFromParsed(parsed) {
   if (!parsed) return;
   const runOpen = () => {
-    const regions = getAllRegions();
-    const ntReg = document.getElementById('ntRegion');
-    ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
-    if (parsed.region && regions.includes(parsed.region)) {
-      ntReg.value = parsed.region;
-    }
+    populateNewTicketRegions(parsed.region || 'ALL');
 
     const qs = document.getElementById('ntQuickSearch');
     if (qs) qs.value = '';
@@ -4017,20 +4012,7 @@ function openNewTicketModal() {
     openPinUnlockModal(() => openNewTicketModal(), 'teacher', false);
     return;
   }
-  const regions = getAllRegions();
-  const ntReg = document.getElementById('ntRegion');
-  ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
-  const preferredReg = editMode === 'teacher'
-    ? document.getElementById('teacherRegionFilter')?.value
-    : (document.getElementById('leadRegionFilter')?.value || document.getElementById('techRegionFilter')?.value);
-  if (preferredReg && preferredReg !== 'ALL' && regions.includes(preferredReg)) {
-    ntReg.value = preferredReg;
-  } else if (homeRegion && regions.includes(homeRegion)) {
-    ntReg.value = homeRegion;
-  }
-  const preferredTown = editMode === 'teacher'
-    ? document.getElementById('teacherTownFilter')?.value
-    : document.getElementById('leadTownFilter')?.value;
+  populateNewTicketRegions('ALL');
   const qs = document.getElementById('ntQuickSearch');
   if (qs) qs.value = '';
   const srBox = document.getElementById('ntSearchResultsList');
@@ -4038,11 +4020,12 @@ function openNewTicketModal() {
     srBox.classList.add('hidden');
     srBox.innerHTML = '';
   }
+  const ntCat = document.getElementById('ntCategory');
+  if (ntCat) ntCat.value = 'כללי';
 
   clearNewTicketPhoto();
-  populateNewTicketTowns(preferredTown && preferredTown !== 'ALL' ? preferredTown : 'ALL');
+  populateNewTicketTowns('ALL');
   populateNewTicketGardens();
-  syncNewTicketRegionalAssignee();
   configureNewTicketModalRoleUi();
   checkNewTicketDuplicates();
   document.getElementById('newTicketModal').classList.remove('hidden');
@@ -4054,15 +4037,17 @@ function openNewTicketForGarden(gardenId, fallbackLabel, fallbackTown, fallbackR
     return;
   }
   const gObj = gardenId ? gardensList.find(x => x.id === gardenId) : null;
-  const regions = getAllRegions();
-  const ntReg = document.getElementById('ntRegion');
-  ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
-  const targetRegion = (gObj && gObj.region) || fallbackRegion;
-  if (targetRegion && regions.includes(targetRegion)) {
-    ntReg.value = targetRegion;
-  }
+  const targetRegion = (gObj && gObj.region) || fallbackRegion || 'ALL';
+  populateNewTicketRegions(targetRegion);
   const qs = document.getElementById('ntQuickSearch');
   if (qs) qs.value = '';
+  const srBox = document.getElementById('ntSearchResultsList');
+  if (srBox) {
+    srBox.classList.add('hidden');
+    srBox.innerHTML = '';
+  }
+  const ntCat = document.getElementById('ntCategory');
+  if (ntCat) ntCat.value = 'כללי';
   clearNewTicketPhoto();
 
   const targetTown = (gObj && gObj.town) || fallbackTown || 'ALL';
@@ -4166,13 +4151,22 @@ async function submitNewTicket(e) {
   if (!canOpenTickets()) return;
 
   const sel = document.getElementById('ntGardenSelect');
-  const regionVal = document.getElementById('ntRegion').value || regionsList[0] || 'השומרון';
+  if (!sel || !sel.value) {
+    alert('נא לבחור מוסד לפני שליחת הקריאה.');
+    if (sel) sel.focus();
+    return;
+  }
+
+  const rawRegionSel = document.getElementById('ntRegion')?.value || 'ALL';
   const townSelVal = document.getElementById('ntTownSelect')?.value || 'ALL';
   const customTownInputVal = (document.getElementById('ntTown')?.value || '').trim();
   const selectedTownFromUi = (townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__')
     ? townSelVal
     : customTownInputVal;
   let townVal = selectedTownFromUi || 'כללי';
+  let regionVal = (rawRegionSel && rawRegionSel !== 'ALL')
+    ? rawRegionSel
+    : (inferRegionFromTown(townVal) || regionsList[0] || 'השומרון');
   const addressVal = document.getElementById('ntAddress').value.trim();
 
   let kindergartenDisplay = '';
@@ -4200,6 +4194,7 @@ async function submitNewTicket(e) {
     const gIdx = gardensList.findIndex(x => x.id === sel.value);
     if (gIdx >= 0) {
       townVal = gardensList[gIdx].town || townVal;
+      if (gardensList[gIdx].region) regionVal = gardensList[gIdx].region;
       // Only update missing address on master garden record if in Area Manager Mode
       if (isManagerMode() && addressVal && gardensList[gIdx].address !== addressVal) {
         gardensList[gIdx].address = addressVal;
@@ -4212,12 +4207,13 @@ async function submitNewTicket(e) {
         : null;
       if (fromTicketG) {
         townVal = (fromTicketG.town && fromTicketG.town !== 'כללי') ? fromTicketG.town : townVal;
+        if (fromTicketG.region) regionVal = fromTicketG.region;
         const resolvedAddr = addressVal || fromTicketG.address || '';
         const normalizedObj = {
           id: makeId('g'),
           name: gardenDisplayTitle(fromTicketG) || fromTicketG.name,
           town: townVal,
-          region: fromTicketG.region || regionVal,
+          region: regionVal,
           address: resolvedAddr,
           lat: null,
           lng: null
