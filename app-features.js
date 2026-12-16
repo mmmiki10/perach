@@ -283,9 +283,14 @@ function openPreFilledNewTicketFromParsed(parsed) {
       ntReg.value = parsed.region;
     }
 
+    const qs = document.getElementById('ntQuickSearch');
+    if (qs) qs.value = '';
+
     if (parsed.garden) {
+      populateNewTicketTowns(parsed.garden.town || 'ALL');
       populateNewTicketGardens(parsed.garden.id);
     } else {
+      populateNewTicketTowns(parsed.town || 'ALL');
       populateNewTicketGardens();
       if (parsed.customGardenName) {
         const sel = document.getElementById('ntGardenSelect');
@@ -294,7 +299,16 @@ function openPreFilledNewTicketFromParsed(parsed) {
         document.getElementById('ntCustomGarden').value = parsed.customGardenName;
       }
       if (parsed.town) {
-        document.getElementById('ntTown').value = parsed.town;
+        const townSel = document.getElementById('ntTownSelect');
+        const townInp = document.getElementById('ntTown');
+        if (townSel && townSel.value !== parsed.town) {
+          townSel.value = '__CUSTOM__';
+          if (townInp) {
+            townInp.classList.remove('hidden');
+            townInp.required = true;
+            townInp.value = parsed.town;
+          }
+        }
       }
     }
 
@@ -2687,13 +2701,21 @@ function openNewTicketModal() {
   ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
   const preferredReg = editMode === 'teacher'
     ? document.getElementById('teacherRegionFilter')?.value
-    : document.getElementById('leadRegionFilter')?.value;
+    : (document.getElementById('leadRegionFilter')?.value || document.getElementById('techRegionFilter')?.value);
   if (preferredReg && preferredReg !== 'ALL' && regions.includes(preferredReg)) {
     ntReg.value = preferredReg;
+  } else if (homeRegion && regions.includes(homeRegion)) {
+    ntReg.value = homeRegion;
   }
+  const preferredTown = editMode === 'teacher'
+    ? document.getElementById('teacherTownFilter')?.value
+    : document.getElementById('leadTownFilter')?.value;
+  const qs = document.getElementById('ntQuickSearch');
+  if (qs) qs.value = '';
+
   clearNewTicketPhoto();
+  populateNewTicketTowns(preferredTown && preferredTown !== 'ALL' ? preferredTown : 'ALL');
   populateNewTicketGardens();
-  clearNewTicketPhoto();
   syncNewTicketRegionalAssignee();
   configureNewTicketModalRoleUi();
   checkNewTicketDuplicates();
@@ -2705,19 +2727,36 @@ function openNewTicketForGarden(gardenId, fallbackLabel, fallbackTown, fallbackR
     openPinUnlockModal(() => openNewTicketForGarden(gardenId, fallbackLabel, fallbackTown, fallbackRegion), 'teacher', false);
     return;
   }
+  const gObj = gardenId ? gardensList.find(x => x.id === gardenId) : null;
   const regions = getAllRegions();
   const ntReg = document.getElementById('ntRegion');
   ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
-  if (fallbackRegion && regions.includes(fallbackRegion)) {
-    ntReg.value = fallbackRegion;
+  const targetRegion = (gObj && gObj.region) || fallbackRegion;
+  if (targetRegion && regions.includes(targetRegion)) {
+    ntReg.value = targetRegion;
   }
+  const qs = document.getElementById('ntQuickSearch');
+  if (qs) qs.value = '';
+  clearNewTicketPhoto();
+
+  const targetTown = (gObj && gObj.town) || fallbackTown || 'ALL';
+  populateNewTicketTowns(targetTown);
   populateNewTicketGardens(gardenId);
   if (!gardenId && fallbackLabel) {
     const sel = document.getElementById('ntGardenSelect');
     sel.value = '__CUSTOM__';
     onGardenSelectChange();
     document.getElementById('ntCustomGarden').value = fallbackLabel;
-    document.getElementById('ntTown').value = fallbackTown || '';
+    const townSel = document.getElementById('ntTownSelect');
+    const townInp = document.getElementById('ntTown');
+    if (fallbackTown && townSel && townSel.value !== fallbackTown) {
+      townSel.value = '__CUSTOM__';
+      if (townInp) {
+        townInp.classList.remove('hidden');
+        townInp.required = true;
+        townInp.value = fallbackTown;
+      }
+    }
   }
   syncNewTicketRegionalAssignee();
   configureNewTicketModalRoleUi();
@@ -2784,6 +2823,13 @@ function renderNewTicketPhotoPreview() {
 function closeNewTicketModal() {
   document.getElementById('newTicketModal').classList.add('hidden');
   document.getElementById('newTicketForm').reset();
+  const qs = document.getElementById('ntQuickSearch');
+  if (qs) qs.value = '';
+  const townInp = document.getElementById('ntTown');
+  if (townInp) {
+    townInp.classList.add('hidden');
+    townInp.required = false;
+  }
   clearNewTicketPhoto();
   flushPendingSyncIfIdle();
 }
@@ -2794,7 +2840,12 @@ async function submitNewTicket(e) {
 
   const sel = document.getElementById('ntGardenSelect');
   const regionVal = document.getElementById('ntRegion').value || regionsList[0] || 'השומרון';
-  const townVal = document.getElementById('ntTown').value.trim() || 'כללי';
+  const townSelVal = document.getElementById('ntTownSelect')?.value || 'ALL';
+  const customTownInputVal = (document.getElementById('ntTown')?.value || '').trim();
+  const selectedTownFromUi = (townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__')
+    ? townSelVal
+    : customTownInputVal;
+  let townVal = selectedTownFromUi || 'כללי';
   const addressVal = document.getElementById('ntAddress').value.trim();
 
   let kindergartenDisplay = '';
@@ -2821,20 +2872,11 @@ async function submitNewTicket(e) {
   } else {
     const gIdx = gardensList.findIndex(x => x.id === sel.value);
     if (gIdx >= 0) {
-      // Only modify master garden record if in Area Manager Mode
-      if (isManagerMode()) {
-        if (addressVal && gardensList[gIdx].address !== addressVal) {
-          gardensList[gIdx].address = addressVal;
-          dirChanged = true;
-        }
-        if (townVal && gardensList[gIdx].town !== townVal) {
-          gardensList[gIdx].town = townVal;
-          dirChanged = true;
-        }
-        if (regionVal && gardensList[gIdx].region !== regionVal) {
-          gardensList[gIdx].region = regionVal;
-          dirChanged = true;
-        }
+      townVal = gardensList[gIdx].town || townVal;
+      // Only update missing address on master garden record if in Area Manager Mode
+      if (isManagerMode() && addressVal && gardensList[gIdx].address !== addressVal) {
+        gardensList[gIdx].address = addressVal;
+        dirChanged = true;
       }
       kindergartenDisplay = gardenTicketKey(gardensList[gIdx]);
     } else {

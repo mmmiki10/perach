@@ -1019,12 +1019,17 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">יישוב / עיר *</label>
-            <input id="ntTown" required placeholder="שם היישוב" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold" />
+            <select id="ntTownSelect" onchange="onNewTicketTownChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-900"></select>
+            <input id="ntTown" oninput="onNewTicketTownTyping()" placeholder="הקלד שם יישוב..." class="hidden mt-1.5 w-full bg-slate-50 border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold outline-none" />
           </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">בחר מוסד *</label>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label id="ntGardenLabel" class="block text-xs font-bold text-slate-700">בחר מוסד *</label>
+            <span id="ntTownFilterBadge" class="hidden text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200 px-2 py-0.5 rounded-full"></span>
+          </div>
+          <input id="ntQuickSearch" type="text" oninput="debounceUi('ntQuickSearch', populateNewTicketGardens, 120)" placeholder="🔍 סינון מהיר לפי שם יישוב, מוסד או כתובת..." class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none" />
           <select id="ntGardenSelect" onchange="onGardenSelectChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900"></select>
           <input id="ntCustomGarden" placeholder="הקלד שם מוסד חדש..." class="hidden mt-2 w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold" />
         </div>
@@ -1860,8 +1865,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v17"></script>
-  <script src="app-features.js?v=perach-split-v17"></script>
+  <script src="app-core.js?v=perach-split-v18"></script>
+  <script src="app-features.js?v=perach-split-v18"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-20 left-4 right-4 z-[60] max-w-lg mx-auto">

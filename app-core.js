@@ -2514,22 +2514,148 @@ function syncDirectoryControls() {
   if (!isTicketModalOpen) {
     const ntReg = document.getElementById('ntRegion');
     ntReg.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    populateNewTicketTowns('ALL');
     populateNewTicketGardens();
   }
 }
 
+function populateNewTicketTowns(preferredTown = 'ALL') {
+  const ntReg = document.getElementById('ntRegion')?.value || '';
+  const townSel = document.getElementById('ntTownSelect');
+  const townInp = document.getElementById('ntTown');
+  if (!townSel) return;
+
+  const regionGardens = gardensList.filter(g => !ntReg || g.region === ntReg);
+  const townCounts = new Map();
+  regionGardens.forEach(g => {
+    const t = String(g.town || '').trim();
+    if (!t || t === 'כללי' || t === 'ללא יישוב') return;
+    townCounts.set(t, (townCounts.get(t) || 0) + 1);
+  });
+
+  const sortedTowns = Array.from(townCounts.keys()).sort((a, b) => a.localeCompare(b, 'he'));
+
+  townSel.innerHTML =
+    `<option value="ALL">כל היישובים באזור (${sortedTowns.length})</option>` +
+    sortedTowns.map(t => `<option value="${escapeAttr(t)}">${escapeHtml(t)} (${townCounts.get(t)})</option>`).join('') +
+    `<option value="__CUSTOM__">+ הקלד יישוב אחר...</option>`;
+
+  if (preferredTown && preferredTown !== 'ALL' && sortedTowns.includes(preferredTown)) {
+    townSel.value = preferredTown;
+    if (townInp) {
+      townInp.value = preferredTown;
+      townInp.classList.add('hidden');
+      townInp.required = false;
+    }
+  } else if (preferredTown === '__CUSTOM__') {
+    townSel.value = '__CUSTOM__';
+    if (townInp) {
+      townInp.classList.remove('hidden');
+      townInp.required = true;
+    }
+  } else {
+    townSel.value = 'ALL';
+    if (townInp) {
+      townInp.value = '';
+      townInp.classList.add('hidden');
+      townInp.required = false;
+    }
+  }
+}
+
+function onNewTicketTownChange() {
+  const townSel = document.getElementById('ntTownSelect');
+  const townInp = document.getElementById('ntTown');
+  if (!townSel) return;
+
+  if (townSel.value === '__CUSTOM__') {
+    if (townInp) {
+      townInp.classList.remove('hidden');
+      townInp.required = true;
+      townInp.value = '';
+      setTimeout(() => townInp.focus(), 30);
+    }
+    populateNewTicketGardens('__CUSTOM__');
+  } else {
+    if (townInp) {
+      townInp.classList.add('hidden');
+      townInp.required = false;
+      townInp.value = (townSel.value === 'ALL') ? '' : townSel.value;
+    }
+    populateNewTicketGardens();
+  }
+}
+
+function onNewTicketTownTyping() {
+  const townInp = document.getElementById('ntTown');
+  const typed = (townInp ? townInp.value : '').trim();
+  if (!typed) {
+    populateNewTicketGardens('__CUSTOM__');
+    return;
+  }
+  populateNewTicketGardens();
+}
+
 function populateNewTicketGardens(preferredGardenId = null) {
-  const ntReg = document.getElementById('ntRegion').value;
+  const ntReg = document.getElementById('ntRegion')?.value || '';
+  const townSelVal = document.getElementById('ntTownSelect')?.value || 'ALL';
+  const customTownVal = (townSelVal === '__CUSTOM__') ? (document.getElementById('ntTown')?.value || '').trim() : '';
+  const quickQ = (document.getElementById('ntQuickSearch')?.value || '').trim().toLowerCase();
   const ntGardenSel = document.getElementById('ntGardenSelect');
-  const filteredGardens = gardensList.filter(g => !ntReg || g.region === ntReg);
-  const listToUse = filteredGardens.length ? filteredGardens : gardensList;
+  const gardenLbl = document.getElementById('ntGardenLabel');
+  const townBadge = document.getElementById('ntTownFilterBadge');
+  if (!ntGardenSel) return;
 
-  ntGardenSel.innerHTML = listToUse.map(g =>
-    `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`
-  ).join('') + `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
+  let listToUse = gardensList.filter(g => !ntReg || g.region === ntReg);
+  let activeTownLabel = '';
 
-  if (preferredGardenId && listToUse.some(g => g.id === preferredGardenId)) {
-    ntGardenSel.value = preferredGardenId;
+  if (townSelVal && townSelVal !== 'ALL' && townSelVal !== '__CUSTOM__') {
+    listToUse = listToUse.filter(g => g.town === townSelVal);
+    activeTownLabel = townSelVal;
+  } else if (townSelVal === '__CUSTOM__' && customTownVal) {
+    const matchedByTypedTown = listToUse.filter(g => (g.town || '').toLowerCase().includes(customTownVal.toLowerCase()));
+    if (matchedByTypedTown.length) {
+      listToUse = matchedByTypedTown;
+      activeTownLabel = customTownVal;
+    }
+  }
+
+  if (quickQ) {
+    listToUse = listToUse.filter(g => {
+      const hay = `${gardenDisplayTitle(g)} ${g.town || ''} ${g.address || ''}`.toLowerCase();
+      return hay.includes(quickQ);
+    });
+  }
+
+  listToUse = listToUse.slice().sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
+
+  if (gardenLbl) {
+    gardenLbl.textContent = activeTownLabel
+      ? `בחר מוסד ב${activeTownLabel} (${listToUse.length}) *`
+      : `בחר מוסד (${listToUse.length}) *`;
+  }
+  if (townBadge) {
+    if (activeTownLabel) {
+      townBadge.textContent = `📍 מסונן ליישוב: ${activeTownLabel}`;
+      townBadge.classList.remove('hidden');
+    } else {
+      townBadge.classList.add('hidden');
+    }
+  }
+
+  if (listToUse.length === 0) {
+    ntGardenSel.innerHTML = `<option value="__CUSTOM__">לא נמצא מוסד תואם — הקלד שם מוסד חדש...</option>`;
+    ntGardenSel.value = '__CUSTOM__';
+  } else {
+    ntGardenSel.innerHTML = listToUse.map(g =>
+      `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`
+    ).join('') + `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
+
+    if (preferredGardenId === '__CUSTOM__') {
+      ntGardenSel.value = '__CUSTOM__';
+    } else if (preferredGardenId && listToUse.some(g => g.id === preferredGardenId)) {
+      ntGardenSel.value = preferredGardenId;
+    }
   }
   onGardenSelectChange();
 }
@@ -2554,6 +2680,9 @@ function syncNewTicketRegionalAssignee() {
 }
 
 function onNewTicketRegionChange() {
+  const qs = document.getElementById('ntQuickSearch');
+  if (qs) qs.value = '';
+  populateNewTicketTowns('ALL');
   populateNewTicketGardens();
   syncNewTicketRegionalAssignee();
 }
@@ -2561,6 +2690,7 @@ function onNewTicketRegionChange() {
 function onGardenSelectChange() {
   const sel = document.getElementById('ntGardenSelect');
   const customInp = document.getElementById('ntCustomGarden');
+  const townSel = document.getElementById('ntTownSelect');
   const townInp = document.getElementById('ntTown');
   const addrInp = document.getElementById('ntAddress');
   const addrWrap = document.getElementById('ntAddressWrapper');
@@ -2572,6 +2702,16 @@ function onGardenSelectChange() {
     customInp.required = true;
     addrInp.value = '';
     if (addrWrap) addrWrap.classList.remove('hidden');
+    if (townSel && townInp) {
+      if (townSel.value === 'ALL' || townSel.value === '__CUSTOM__') {
+        townInp.classList.remove('hidden');
+        townInp.required = true;
+      } else {
+        townInp.value = townSel.value;
+        townInp.classList.add('hidden');
+        townInp.required = false;
+      }
+    }
   } else {
     customInp.classList.add('hidden');
     customInp.required = false;
@@ -2581,9 +2721,15 @@ function onGardenSelectChange() {
     }
     const g = gardensList.find(x => x.id === sel.value);
     if (g) {
-      townInp.value = g.town || '';
+      if (townInp) {
+        townInp.value = g.town || '';
+        if (!townSel || townSel.value !== '__CUSTOM__') {
+          townInp.classList.add('hidden');
+          townInp.required = false;
+        }
+      }
       addrInp.value = g.address || '';
-      if (g.region) regSel.value = g.region;
+      if (g.region && regSel) regSel.value = g.region;
       syncNewTicketRegionalAssignee();
     }
   }
