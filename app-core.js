@@ -555,14 +555,6 @@ function handleSyncBadgeClick() {
 }
 
 function updateEditModeUi(skipRender = false) {
-  const activeBanner = document.getElementById('editModeActiveBanner');
-  const bannerCard = document.getElementById('editModeBannerCard');
-  const bannerIcon = document.getElementById('editModeBannerIcon');
-  const bannerText = document.getElementById('editModeBannerText');
-  const elevateBtn = document.getElementById('bannerElevateManagerBtn');
-  const changePinBtn = document.getElementById('bannerChangePinBtn');
-  const lockBtn = document.getElementById('bannerLockBtn');
-
   const menuRoleIcon = document.getElementById('menuRoleIcon');
   const menuRoleTitle = document.getElementById('menuRoleTitle');
   const menuRoleSub = document.getElementById('menuRoleSub');
@@ -586,22 +578,12 @@ function updateEditModeUi(skipRender = false) {
   const adminView = document.getElementById('view-admin');
   const cloudBanner = document.getElementById('cloudWarningBanner');
 
-  if (!activeBanner) return;
-
   if (!isAuthenticatedSession) {
-    activeBanner.classList.add('hidden');
     if (mainNav) mainNav.classList.add('hidden');
     return;
   }
 
   if (editMode === 'manager') {
-    activeBanner.classList.remove('hidden');
-    bannerCard.className = 'bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
-    bannerIcon.textContent = '🔓';
-    bannerText.textContent = 'מחובר כמנהל אזור — גישה מלאה לכל הנתונים וההגדרות';
-    elevateBtn.classList.add('hidden');
-    changePinBtn.classList.remove('hidden');
-    if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
     if (menuRoleIcon) menuRoleIcon.textContent = '🔓';
     if (menuRoleTitle) menuRoleTitle.textContent = 'מנהל אזור';
@@ -647,13 +629,6 @@ function updateEditModeUi(skipRender = false) {
 
     switchRole(currentRole || 'tech', skipRender);
   } else if (editMode === 'teacher') {
-    activeBanner.classList.remove('hidden');
-    bannerCard.className = 'bg-sky-50 border border-sky-300 text-sky-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
-    bannerIcon.textContent = '🏫';
-    bannerText.textContent = 'מחוברת כאחראית מבנה — פתיחה ומעקב אחר כל הקריאות (פתוחות, בטיפול וסגורות)';
-    elevateBtn.classList.add('hidden');
-    changePinBtn.classList.add('hidden');
-    if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
     if (menuRoleIcon) menuRoleIcon.textContent = '🏫';
     if (menuRoleTitle) menuRoleTitle.textContent = 'אחראית מבנה';
@@ -678,13 +653,6 @@ function updateEditModeUi(skipRender = false) {
       ensureArchiveLoaded(false);
     }
   } else {
-    activeBanner.classList.remove('hidden');
-    bannerCard.className = 'bg-slate-100 border border-slate-300 text-slate-900 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm';
-    bannerIcon.textContent = '🛠️';
-    bannerText.textContent = 'מחובר כאיש שטח — צפייה בקריאות ועדכון סטטוס';
-    elevateBtn.classList.remove('hidden');
-    changePinBtn.classList.add('hidden');
-    if (lockBtn) lockBtn.textContent = '🔒 התנתק';
 
     if (menuRoleIcon) menuRoleIcon.textContent = '🛠️';
     if (menuRoleTitle) menuRoleTitle.textContent = 'איש שטח';
@@ -2073,6 +2041,56 @@ async function enableBrowserUrgentNotifications() {
   }
 }
 
+function getAppBaseUrl() {
+  return (window.location.origin + window.location.pathname).replace(/\/index\.html$/i, '/');
+}
+
+async function shareAppFromMenu() {
+  const appUrl = getAppBaseUrl();
+  const shareTitle = 'פרח תחזוקה • עמותת פרח';
+  const shareText = 'מערכת ניהול קריאות התחזוקה של עמותת פרח 🛠️';
+
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: shareTitle, text: shareText, url: appUrl });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  const waMsg = `${shareText}\n🔗 ${appUrl}`;
+  const url = `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+  const win = window.open(url, '_blank');
+  if (!win) window.location.href = url;
+}
+
+function copyAppLinkFromMenu() {
+  const appUrl = getAppBaseUrl();
+  const btn = document.getElementById('menuCopyAppLinkBtn');
+  const markCopied = () => {
+    if (!btn) return;
+    btn.textContent = '✅ הועתק!';
+    setTimeout(() => { btn.textContent = '📋 העתק'; }, 2200);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(appUrl).then(markCopied).catch(() => {
+      const ta = document.createElement('textarea');
+      ta.value = appUrl;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); markCopied(); } catch (e) {}
+      document.body.removeChild(ta);
+    });
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = appUrl;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); markCopied(); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+}
+
 function buildUrgentTeamLeadMessage(ticketObj) {
   const ctx = resolveTicketContext(ticketObj);
   const leadName = teamLeadAlertConfig.name || 'ראש צוות';
@@ -2086,6 +2104,8 @@ function buildUrgentTeamLeadMessage(ticketObj) {
   ];
   if (ticketObj.description) lines.push(`📝 *פירוט:* ${ticketObj.description}`);
   if (nav.hasExact) lines.push(`🧭 *Waze:* ${nav.wazeUrl}`);
+  lines.push('');
+  lines.push(`🔗 *לפתיחת האפליקציה:* ${getAppBaseUrl()}`);
   return lines.join('\n');
 }
 

@@ -1,3 +1,54 @@
+// ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
+function safeGetAppBaseUrl() {
+  if (typeof window.getAppBaseUrl === 'function') {
+    return window.getAppBaseUrl();
+  }
+  return (window.location.origin + window.location.pathname).replace(/\/index\.html$/i, '/');
+}
+
+function openWhatsAppUrlSafe(msg, phone = '') {
+  const base = phone ? `https://wa.me/${phone}` : 'https://wa.me/';
+  const url = `${base}?text=${encodeURIComponent(msg)}`;
+  const win = window.open(url, '_blank');
+  if (!win) {
+    window.location.href = url;
+  }
+}
+
+if (typeof window.getAppBaseUrl !== 'function') {
+  window.getAppBaseUrl = safeGetAppBaseUrl;
+}
+if (typeof window.shareAppFromMenu !== 'function') {
+  window.shareAppFromMenu = async function() {
+    const appUrl = safeGetAppBaseUrl();
+    const shareTitle = 'פרח תחזוקה • עמותת פרח';
+    const shareText = 'מערכת ניהול קריאות התחזוקה של עמותת פרח 🛠️';
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: appUrl });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+    openWhatsAppUrlSafe(`${shareText}\n🔗 ${appUrl}`);
+  };
+}
+if (typeof window.copyAppLinkFromMenu !== 'function') {
+  window.copyAppLinkFromMenu = function() {
+    const appUrl = safeGetAppBaseUrl();
+    const btn = document.getElementById('menuCopyAppLinkBtn');
+    const markCopied = () => {
+      if (!btn) return;
+      btn.textContent = '✅ הועתק!';
+      setTimeout(() => { btn.textContent = '📋 העתק'; }, 2200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(appUrl).then(markCopied).catch(() => {});
+    }
+  };
+}
+
 // ==================== WHATSAPP DIRECT LINK & SMART AUTO-PLACEMENT ====================
 let lastParsedWhatsAppData = null;
 
@@ -2226,7 +2277,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                             </select>
                           </div>
                           <div class="mr-auto flex items-center gap-1.5">
-                            <button onclick="shareTicketWhatsAppById('${t.id}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold px-2 py-1 rounded-lg">💬</button>
+                            <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold px-2 py-1 rounded-lg">💬</button>
                             <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg">עריכה מלאה</button>
                           </div>
                         </div>
@@ -2235,7 +2286,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                         <div class="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-200/70">
                           <span class="text-[11px] font-bold text-slate-500">👷 משויך ל: ${escapeHtml(t.assigned_to)}</span>
                           <div class="flex items-center gap-1.5">
-                            <button onclick="shareTicketWhatsAppById('${t.id}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">💬</button>
+                            <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">💬</button>
                             <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white font-bold text-xs py-1.5 px-3 rounded-xl flex items-center gap-1 shadow-sm transition">
                               <span>🛠️</span>
                               <span>${isManagerMode() ? 'עריכה מלאה' : 'אופן טיפול'}</span>
@@ -2441,7 +2492,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
             <span>🧭</span>
             <span>Waze</span>
           </a>
-          <button onclick="shareTicketWhatsAppById('${t.id}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 border border-emerald-200/80 transition">
+          <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 border border-emerald-200/80 transition">
             <span>💬</span>
             <span>וואטסאפ</span>
           </button>
@@ -3189,7 +3240,7 @@ function buildWhatsAppSummaryMessage(ticketData) {
     lines.push(`👷 *איש צוות:* ${ticketData.assigned_to}`);
   }
   lines.push('');
-  lines.push(`🔗 *לפתיחת האפליקציה:* ${getAppBaseUrl()}`);
+  lines.push(`🔗 *לפתיחת האפליקציה:* ${safeGetAppBaseUrl()}`);
   return lines.join('\n');
 }
 
@@ -3211,9 +3262,9 @@ function shareActiveTicketWhatsApp() {
 }
 
 function shareTicketWhatsAppById(ticketId) {
-  const t = tickets.find(x => x.id === ticketId);
+  const t = tickets.find(x => String(x.id) === String(ticketId));
   if (!t) return;
-  openMultiWhatsAppReportModal([ticketId]);
+  openMultiWhatsAppReportModal([t.id]);
 }
 
 // ==================== TRANSFER TICKET TO ANOTHER INSTITUTION (ALL ROLES) ====================
@@ -3388,10 +3439,11 @@ function openMultiWhatsAppReportModal(preselectedIds = [], draftOverride = null)
   if (stSel) stSel.value = 'ALL';
   if (searchInp) searchInp.value = '';
 
+  const modal = document.getElementById('waMultiReportModal');
+  if (modal) modal.classList.remove('hidden');
   onWmrRegionChange(false);
   renderMultiWhatsAppTicketsList();
   refreshMultiWaMessagePreview(true);
-  document.getElementById('waMultiReportModal').classList.remove('hidden');
 }
 
 function openMultiWhatsAppReportForGarden(gardenId, fallbackLabel = '') {
@@ -3676,7 +3728,7 @@ function buildMultiTicketsWhatsAppMessage(ticketArray) {
   }
 
   const body = lines.join('\n').trim();
-  return `${body}\n\n🔗 *לפתיחת האפליקציה:* ${getAppBaseUrl()}`;
+  return `${body}\n\n🔗 *לפתיחת האפליקציה:* ${safeGetAppBaseUrl()}`;
 }
 
 function refreshMultiWaMessagePreview(forceReset = false) {
@@ -3696,7 +3748,7 @@ function sendMultiWhatsAppReport() {
   const previewEl = document.getElementById('wmrMessagePreview');
   const msg = (previewEl ? previewEl.value : '').trim();
   if (!msg) return;
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  openWhatsAppUrlSafe(msg);
 }
 
 function copyMultiWhatsAppReport() {
