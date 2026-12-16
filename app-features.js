@@ -1272,6 +1272,7 @@ async function saveTicket(ticketObj, undoLabel = '') {
     notes: enriched.notes || ''
   };
 
+  invalidatePerfCaches();
   enqueueOfflineOp({ type: 'upsert_ticket', key: enriched.id, payload: dbPayload });
   saveLocalCache();
   syncDirectoryControls();
@@ -1299,7 +1300,7 @@ async function markTicketDoneDirect(ticketId) {
   await saveTicket({ ...t, status: 'טופלה' });
 }
 
-function switchRole(role) {
+function switchRole(role, skipRender = false) {
   currentRole = role;
   ['tech', 'lead', 'admin'].forEach(r => {
     const tab = document.getElementById('tab-' + r);
@@ -1313,7 +1314,7 @@ function switchRole(role) {
       view.classList.add('hidden');
     }
   });
-  renderAll();
+  if (!skipRender) renderAll();
 }
 
 function setTechFilter(filter) {
@@ -1494,15 +1495,27 @@ function renderTeacherView() {
   container.innerHTML = html;
 }
 
+const _debounceTimers = {};
+function debounceUi(key, fn, delay = 130) {
+  if (_debounceTimers[key]) clearTimeout(_debounceTimers[key]);
+  _debounceTimers[key] = setTimeout(() => {
+    delete _debounceTimers[key];
+    fn();
+  }, delay);
+}
+
 function renderAll() {
+  if (!isAuthenticatedSession) return;
   if (editMode === 'teacher') {
     renderTeacherView();
     return;
   }
-  renderTechView();
-  renderLeadView();
-  if (isManagerMode()) {
+  if (currentRole === 'admin' && isManagerMode()) {
     renderAdminView();
+  } else if (currentRole === 'lead') {
+    renderLeadView();
+  } else {
+    renderTechView();
   }
 }
 
@@ -1679,6 +1692,15 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
     const townFilter = scopeFilters.town || 'ALL';
     const q = (scopeFilters.search || '').trim().toLowerCase();
 
+    let matchingTicketGardenIds = null;
+    if (q) {
+      matchingTicketGardenIds = new Set();
+      for (let i = 0; i < ticketList.length; i++) {
+        const ctx = resolveTicketContext(ticketList[i]);
+        if (ctx.garden && ctx.garden.id) matchingTicketGardenIds.add(ctx.garden.id);
+      }
+    }
+
     gardensList.forEach(g => {
       if (regFilter !== 'ALL' && g.region !== regFilter) return;
       if (townFilter !== 'ALL' && g.town !== townFilter) return;
@@ -1687,10 +1709,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
           (g.town || '').toLowerCase().includes(q) ||
           (g.region || '').toLowerCase().includes(q) ||
           (g.address || '').toLowerCase().includes(q);
-        const hasMatchingTicket = ticketList.some(tk => {
-          const ctx = resolveTicketContext(tk);
-          return ctx.garden && ctx.garden.id === g.id;
-        });
+        const hasMatchingTicket = matchingTicketGardenIds.has(g.id);
         if (!matchGarden && !hasMatchingTicket) return;
       }
       ensureGardenNode(g, gardenDisplayTitle(g), g.town, g.region);
@@ -2229,10 +2248,42 @@ function changeTicketPriority(ticketId, newPriority) {
 
 function renderAdminView() {
   const total = tickets.length;
-  const open = tickets.filter(t => t.status === 'פתוחה').length;
-  const inProg = tickets.filter(t => t.status === 'בטיפול').length;
-  const waiting = tickets.filter(t => t.status === 'ממתין לחלק').length;
-  const done = tickets.filter(t => t.status === 'טופלה').length;
+  let open = 0, inProg = 0, waiting = 0, done = 0;
+
+  const regStats = new Map();
+  const townStats = new Map();
+  const catCounts = new Map();
+
+  for (let i = 0; i < tickets.length; i++) {
+    const t = tickets[i];
+    if (t.status === 'פתוחה') open++;
+    else if (t.status === 'בטיפול') inProg++;
+    else if (t.status === 'ממתין לחלק') waiting++;
+    else if (t.status === 'טופלה') done++;
+
+    const ctx = resolveTicketContext(t);
+    let rs = regStats.get(ctx.region);
+    if (!rs) { rs = { total: 0, done: 0 }; regStats.set(ctx.region, rs); }
+    rs.total++;
+    if (t.status === 'טופלה') rs.done++;
+
+    let ts = townStats.get(ctx.town);
+    if (!ts) { ts = { total: 0, done: 0 }; townStats.set(ctx.town, ts); }
+    ts.total++;
+    if (t.status === 'טופלה') ts.done++;
+
+    const c = t.category || 'כללי';
+    catCounts.set(c, (catCounts.get(c) || 0) + 1);
+  }
+
+  const regGardenCounts = new Map();
+  const townGardenCounts = new Map();
+  for (let i = 0; i < gardensList.length; i++) {
+    const g = gardensList[i];
+    if (g.region) regGardenCounts.set(g.region, (regGardenCounts.get(g.region) || 0) + 1);
+    if (g.town) townGardenCounts.set(g.town, (townGardenCounts.get(g.town) || 0) + 1);
+  }
+
   const rate = total ? Math.round((done / total) * 100) : 0;
 
   document.getElementById('admTotal').textContent = total;
@@ -2243,16 +2294,15 @@ function renderAdminView() {
 
   const regions = getAllRegions();
   document.getElementById('adminRegionBars').innerHTML = regions.map(reg => {
-    const list = tickets.filter(t => resolveTicketContext(t).region === reg);
-    const regGardensCount = gardensList.filter(g => g.region === reg).length;
-    const regDone = list.filter(t => t.status === 'טופלה').length;
-    const pct = list.length ? Math.round((regDone / list.length) * 100) : 0;
+    const st = regStats.get(reg) || { total: 0, done: 0 };
+    const regGardensCount = regGardenCounts.get(reg) || 0;
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
     const mgrs = areaManagersList.filter(m => m.region === reg || m.region === 'ALL').map(m => m.name).join(', ');
     return `
       <div>
         <div class="flex justify-between text-xs font-bold mb-1">
-          <span class="text-slate-800">🗺️ ${escapeHtml(reg)} <span class="text-slate-400 font-medium">(${regGardensCount} גנים${mgrs ? ' • מנהל: ' + escapeHtml(mgrs) : ''})</span></span>
-          <span class="text-slate-500">${regDone}/${list.length} טופלו (${pct}%)</span>
+          <span class="text-slate-800">🗺️ ${escapeHtml(reg)} <span class="text-slate-400 font-medium">(${regGardensCount} מוסדות${mgrs ? ' • מנהל: ' + escapeHtml(mgrs) : ''})</span></span>
+          <span class="text-slate-500">${st.done}/${st.total} טופלו (${pct}%)</span>
         </div>
         <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
           <div class="bg-emerald-600 h-full rounded-full" style="width: ${pct}%"></div>
@@ -2263,15 +2313,14 @@ function renderAdminView() {
 
   const towns = getTownsForRegion('ALL');
   document.getElementById('adminTownBars').innerHTML = towns.map(town => {
-    const list = tickets.filter(t => resolveTicketContext(t).town === town);
-    const townGardensCount = gardensList.filter(g => g.town === town).length;
-    const townDone = list.filter(t => t.status === 'טופלה').length;
-    const pct = list.length ? Math.round((townDone / list.length) * 100) : 0;
+    const st = townStats.get(town) || { total: 0, done: 0 };
+    const townGardensCount = townGardenCounts.get(town) || 0;
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
     return `
       <div>
         <div class="flex justify-between text-xs font-bold mb-1">
-          <span class="text-slate-800">${escapeHtml(town)} <span class="text-slate-400 font-medium">(${townGardensCount} גנים)</span></span>
-          <span class="text-slate-500">${townDone}/${list.length} טופלו (${pct}%)</span>
+          <span class="text-slate-800">${escapeHtml(town)} <span class="text-slate-400 font-medium">(${townGardensCount} מוסדות)</span></span>
+          <span class="text-slate-500">${st.done}/${st.total} טופלו (${pct}%)</span>
         </div>
         <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
           <div class="bg-teal-600 h-full rounded-full" style="width: ${pct}%"></div>
@@ -2282,7 +2331,7 @@ function renderAdminView() {
 
   const categories = ['אינסטלציה', 'חשמל', 'מיזוג', 'מסגרות ובנייה', 'נגרות ואלומיניום', 'בטיחות וחצר'];
   document.getElementById('adminCategoryGrid').innerHTML = categories.map(cat => {
-    const count = tickets.filter(t => t.category === cat).length;
+    const count = catCounts.get(cat) || 0;
     return `
       <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-3 flex items-center justify-between">
         <span class="text-xs font-bold text-slate-700">${cat}</span>
@@ -2611,6 +2660,7 @@ async function deleteActiveTicket() {
 
   const toDelete = activeWorkTicketId;
   tickets = tickets.filter(t => t.id !== toDelete);
+  invalidatePerfCaches();
   enqueueOfflineOp({ type: 'delete_ticket', key: toDelete });
   saveLocalCache();
   closeWorkModal();

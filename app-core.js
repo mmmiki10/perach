@@ -104,6 +104,27 @@ let collapsedTowns = {};
 let collapsedGardens = {};
 let expandedClosedGardens = {};
 
+// ==================== PERFORMANCE LOOKUP CACHES ====================
+let _perfGardenCache = null;
+let _perfGardenListRef = null;
+let _perfGardenListLen = -1;
+let _perfFindCache = new Map();
+let _perfTicketCtxCache = new Map();
+let _perfClosedIndex = null;
+let _perfClosedTicketsRef = null;
+let _perfClosedTicketsLen = -1;
+
+function invalidatePerfCaches() {
+  _perfGardenCache = null;
+  _perfGardenListRef = null;
+  _perfGardenListLen = -1;
+  _perfFindCache.clear();
+  _perfTicketCtxCache.clear();
+  _perfClosedIndex = null;
+  _perfClosedTicketsRef = null;
+  _perfClosedTicketsLen = -1;
+}
+
 let activeWorkTicketId = null;
 let workDraftStatus = 'בטיפול';
 let workDraftPriority = 'רגילה';
@@ -263,6 +284,7 @@ async function triggerUndoAction() {
   staffList = snap.staffList;
   gardensList = snap.gardensList;
   offlineOutbox = snap.offlineOutbox;
+  invalidatePerfCaches();
 
   saveLocalCache();
   updateOfflineQueueBanner();
@@ -312,6 +334,7 @@ async function restoreLastSavedBackup() {
   areaManagersList = Array.isArray(snap.areaManagersList) ? snap.areaManagersList : areaManagersList;
   staffList = Array.isArray(snap.staffList) ? snap.staffList : staffList;
   gardensList = Array.isArray(snap.gardensList) ? snap.gardensList : gardensList;
+  invalidatePerfCaches();
 
   const nowIso = new Date().toISOString();
   const payload = [
@@ -444,7 +467,7 @@ function completeGateLogin(targetMode) {
   if (inp) inp.value = '';
 
   applyGateVisibility();
-  updateEditModeUi();
+  updateEditModeUi(true);
   renderAll();
 }
 
@@ -489,7 +512,7 @@ function handleSyncBadgeClick() {
   }
 }
 
-function updateEditModeUi() {
+function updateEditModeUi(skipRender = false) {
   const btn = document.getElementById('editModeHeaderBtn');
   const icon = document.getElementById('editModeHeaderIcon');
   const label = document.getElementById('editModeHeaderLabel');
@@ -565,7 +588,7 @@ function updateEditModeUi() {
       if (allOpt) allOpt.classList.remove('hidden');
     }
 
-    switchRole(currentRole || 'tech');
+    switchRole(currentRole || 'tech', skipRender);
   } else if (editMode === 'teacher') {
     btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-300 hover:bg-sky-200 text-slate-950 border border-sky-100 text-xs font-extrabold active:scale-95 transition shadow-sm';
     icon.textContent = '🏫';
@@ -635,7 +658,7 @@ function updateEditModeUi() {
     if (currentRole === 'admin') {
       currentRole = 'tech';
     }
-    switchRole(currentRole || 'tech');
+    switchRole(currentRole || 'tech', skipRender);
   }
 }
 
@@ -814,7 +837,7 @@ function completePinUnlock(targetMode) {
   unlockTargetLocked = false;
   document.getElementById('pinUnlockModal').classList.add('hidden');
   applyGateVisibility();
-  updateEditModeUi();
+  updateEditModeUi(true);
   renderAll();
   if (typeof actionToRun === 'function') {
     actionToRun();
@@ -1131,23 +1154,91 @@ function parseTicketKindergartenField(raw) {
   return { name: s, addressHint: '' };
 }
 
+function getGardenLookupIndex() {
+  if (_perfGardenCache && _perfGardenListRef === gardensList && _perfGardenListLen === gardensList.length) {
+    return _perfGardenCache;
+  }
+
+  const byId = new Map();
+  const byTicketKey = new Map();
+  const byDisplayWithAddr = new Map();
+  const byNameAndTown = new Map();
+  const byName = new Map();
+  const metaById = new Map();
+  const sameNameTownCounts = new Map();
+  const sameNameTownNoAddrCounts = new Map();
+
+  // Pass 1: compute titles and duplicate counts in O(G)
+  const items = new Array(gardensList.length);
+  for (let i = 0; i < gardensList.length; i++) {
+    const g = gardensList[i];
+    const title = gardenDisplayTitle(g);
+    const town = g.town || '';
+    const addr = String(g.address || '').trim();
+    const ntKey = title + '::' + town;
+    sameNameTownCounts.set(ntKey, (sameNameTownCounts.get(ntKey) || 0) + 1);
+    if (!addr) {
+      sameNameTownNoAddrCounts.set(ntKey, (sameNameTownNoAddrCounts.get(ntKey) || 0) + 1);
+    }
+    items[i] = { g, title, town, addr, ntKey };
+  }
+
+  // Pass 2: build O(1) lookup maps
+  for (let i = 0; i < items.length; i++) {
+    const { g, title, town, addr, ntKey } = items[i];
+    let ticketKey = title;
+    const hasCoords = (typeof g.lat === 'number' && typeof g.lng === 'number');
+    const coordsStr = hasCoords ? `${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}` : '';
+    if (addr) {
+      ticketKey = `${title} | ${addr}`;
+    } else if (hasCoords && (sameNameTownCounts.get(ntKey) || 0) > 1) {
+      ticketKey = `${title} | ${coordsStr}`;
+    } else if ((sameNameTownNoAddrCounts.get(ntKey) || 0) > 1 && g.id) {
+      ticketKey = `${title} | #${g.id}`;
+    }
+
+    const addrNorm = addr ? normalizeAddressForCompare(addr, town) : '';
+    const displayWithAddr = `${title} • ${formatGardenAddressInline(g, town)}`;
+
+    if (g.id) {
+      byId.set(g.id, g);
+      metaById.set(g.id, { title, ticketKey, displayWithAddr, addr, addrNorm, coordsStr });
+    }
+    if (!byTicketKey.has(ticketKey)) byTicketKey.set(ticketKey, g);
+    if (!byDisplayWithAddr.has(displayWithAddr)) byDisplayWithAddr.set(displayWithAddr, g);
+
+    const addToMulti = (map, key, val) => {
+      let arr = map.get(key);
+      if (!arr) { arr = []; map.set(key, arr); }
+      arr.push(val);
+    };
+
+    if (town) {
+      addToMulti(byNameAndTown, title + '::' + town, g);
+      if (g.name && g.name !== title) addToMulti(byNameAndTown, g.name + '::' + town, g);
+    }
+    addToMulti(byName, title, g);
+    if (g.name && g.name !== title) addToMulti(byName, g.name, g);
+  }
+
+  _perfGardenCache = { byId, byTicketKey, byDisplayWithAddr, byNameAndTown, byName, metaById };
+  _perfGardenListRef = gardensList;
+  _perfGardenListLen = gardensList.length;
+  _perfFindCache.clear();
+  _perfTicketCtxCache.clear();
+  return _perfGardenCache;
+}
+
 function gardenTicketKey(g) {
   if (!g) return '';
+  if (g.id) {
+    const idx = getGardenLookupIndex();
+    const meta = idx.metaById.get(g.id);
+    if (meta) return meta.ticketKey;
+  }
   const baseTitle = gardenDisplayTitle(g);
   const addr = String(g.address || '').trim();
-  if (addr) {
-    return `${baseTitle} | ${addr}`;
-  }
-  if (typeof g.lat === 'number' && typeof g.lng === 'number') {
-    const hasSameName = gardensList.some(x => x.id !== g.id && gardenDisplayTitle(x) === baseTitle && x.town === g.town);
-    if (hasSameName) {
-      return `${baseTitle} | ${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}`;
-    }
-  }
-  const hasSameNameNoAddr = gardensList.some(x => x.id !== g.id && gardenDisplayTitle(x) === baseTitle && x.town === g.town && !String(x.address || '').trim());
-  if (hasSameNameNoAddr && g.id) {
-    return `${baseTitle} | #${g.id}`;
-  }
+  if (addr) return `${baseTitle} | ${addr}`;
   return baseTitle;
 }
 
@@ -1246,70 +1337,112 @@ function findGardenRecord(kindergartenLabel, fallbackTown = '') {
   const cleanTown = String(fallbackTown || '').trim();
   if (!clean) return null;
 
+  const idx = getGardenLookupIndex();
+  const cacheKey = clean + '||' + cleanTown;
+  if (_perfFindCache.has(cacheKey)) {
+    return _perfFindCache.get(cacheKey);
+  }
+
+  let found = null;
   const { name: parsedName, addressHint } = parseTicketKindergartenField(clean);
   const baseName = parsedName || clean;
 
   // 0. Exact ID hint (e.g. "שם מוסד | #g-123")
   if (addressHint && addressHint.startsWith('#')) {
-    const byId = gardensList.find(g => g.id === addressHint.slice(1));
-    if (byId) return byId;
+    found = idx.byId.get(addressHint.slice(1)) || null;
   }
 
-  // 1. Exact match by name + address hint (distinguishes identical names at different addresses)
-  if (addressHint) {
+  // 1. Exact full ticket key or display-with-address match (O(1))
+  if (!found) {
+    found = idx.byTicketKey.get(clean) || idx.byDisplayWithAddr.get(clean) || null;
+  }
+
+  // 2. Match by name + address hint using indexed buckets (fast!)
+  if (!found && addressHint) {
     const hintNorm = normalizeAddressForCompare(addressHint, cleanTown);
-    const matchesName = (g) => {
-      const gTitle = gardenDisplayTitle(g);
-      return g.name === baseName || gTitle === baseName || stripTownSuffix(baseName, g.town) === gTitle;
-    };
-    const matchesAddr = (g) => {
-      const gAddr = String(g.address || '').trim();
-      if (gAddr) {
-        if (gAddr === addressHint) return true;
-        const gNorm = normalizeAddressForCompare(gAddr, g.town);
-        if (hintNorm && gNorm && gNorm === hintNorm) return true;
+    const checkCandidate = (g) => {
+      const m = idx.metaById.get(g.id);
+      if (!m) return false;
+      if (m.addr) {
+        if (m.addr === addressHint) return true;
+        if (hintNorm && m.addrNorm && m.addrNorm === hintNorm) return true;
       }
-      if (typeof g.lat === 'number' && typeof g.lng === 'number') {
-        if (`${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}` === addressHint) return true;
-      }
+      if (m.coordsStr && m.coordsStr === addressHint) return true;
       return false;
     };
 
-    if (cleanTown) {
-      const exactWithTown = gardensList.find(g => matchesName(g) && g.town === cleanTown && matchesAddr(g));
-      if (exactWithTown) return exactWithTown;
+    const townCandidates = cleanTown ? (idx.byNameAndTown.get(baseName + '::' + cleanTown) || null) : null;
+    if (townCandidates) {
+      found = townCandidates.find(checkCandidate) || null;
     }
-    const exactAnyTown = gardensList.find(g => matchesName(g) && matchesAddr(g));
-    if (exactAnyTown) return exactAnyTown;
+    if (!found) {
+      const nameCandidates = idx.byName.get(baseName) || null;
+      if (nameCandidates) {
+        if (cleanTown) {
+          found = nameCandidates.find(g => g.town === cleanTown && checkCandidate(g)) || null;
+        }
+        if (!found) {
+          found = nameCandidates.find(checkCandidate) || null;
+        }
+      }
+    }
+    if (!found) {
+      // Fallback if baseName still contains a town suffix
+      for (let i = 0; i < gardensList.length; i++) {
+        const g = gardensList[i];
+        const m = idx.metaById.get(g.id);
+        if (!m) continue;
+        if (stripTownSuffix(baseName, g.town) === m.title && checkCandidate(g)) {
+          if (!cleanTown || g.town === cleanTown) { found = g; break; }
+          if (!found) found = g;
+        }
+      }
+    }
   }
-
-  // 2. Exact full key / display string match
-  let found = gardensList.find(g => gardenTicketKey(g) === clean || gardenNameWithAddressText(g) === clean);
-  if (found) return found;
 
   // 3. Fallback for legacy tickets saved without "| address"
-  if (cleanTown) {
-    found = gardensList.find(g => (g.name === baseName || gardenDisplayTitle(g) === baseName) && g.town === cleanTown);
+  if (!found && cleanTown) {
+    const list = idx.byNameAndTown.get(baseName + '::' + cleanTown);
+    if (list && list.length) found = list[0];
   }
   if (!found) {
-    found = gardensList.find(g => g.name === baseName || gardenDisplayTitle(g) === baseName);
+    const list = idx.byName.get(baseName);
+    if (list && list.length) found = list[0];
   }
   if (!found) {
-    found = gardensList.find(g => baseName.startsWith(g.name) && (!cleanTown || g.town === cleanTown));
+    const stripped = cleanTown ? stripTownSuffix(baseName, cleanTown) : '';
+    if (stripped && stripped !== baseName) {
+      const list = idx.byNameAndTown.get(stripped + '::' + cleanTown) || idx.byName.get(stripped);
+      if (list && list.length) found = list[0];
+    }
   }
-  return found || null;
+  if (!found) {
+    found = gardensList.find(g => g.name && baseName.startsWith(g.name) && (!cleanTown || g.town === cleanTown)) || null;
+  }
+
+  _perfFindCache.set(cacheKey, found);
+  return found;
 }
 
 function resolveTicketContext(t) {
-  const g = findGardenRecord(t.kindergarten, t.town);
-  const parsed = parseTicketKindergartenField(t.kindergarten);
-  const town = (g && g.town) || t.town || extractTownFromGarden(t.kindergarten) || 'ללא יישוב';
+  getGardenLookupIndex();
+  const k = String((t && t.kindergarten) || '');
+  const tw = String((t && t.town) || '');
+  const cacheKey = k + '||' + tw;
+  const cached = _perfTicketCtxCache.get(cacheKey);
+  if (cached) return cached;
+
+  const g = findGardenRecord(k, tw);
+  const parsed = parseTicketKindergartenField(k);
+  const town = (g && g.town) || tw || extractTownFromGarden(k) || 'ללא יישוב';
   const region = (g && g.region) || inferRegionFromTown(town);
   const address = (g && g.address) || (parsed.addressHint && !parsed.addressHint.startsWith('#') ? parsed.addressHint : '');
   const lat = (g && g.lat) || null;
   const lng = (g && g.lng) || null;
-  const displayName = g ? gardenDisplayTitle(g) : (stripTownSuffix(parsed.name, town) || parsed.name || String(t.kindergarten || '').trim());
-  return { garden: g, town, region, address, lat, lng, displayName };
+  const displayName = g ? gardenDisplayTitle(g) : (stripTownSuffix(parsed.name, town) || parsed.name || k.trim());
+  const res = { garden: g, town, region, address, lat, lng, displayName };
+  _perfTicketCtxCache.set(cacheKey, res);
+  return res;
 }
 
 function extractTownFromGarden(name) {
@@ -1332,16 +1465,52 @@ function formatHebrewDateShort(isoStr) {
   return `${day}/${month}/${year} (${rel})`;
 }
 
-function getLastMaintenanceInfoForGarden(gardenObj, fallbackLabel) {
-  const matching = tickets.filter(t => {
+function getClosedTicketsIndex() {
+  getGardenLookupIndex();
+  if (_perfClosedIndex && _perfClosedTicketsRef === tickets && _perfClosedTicketsLen === tickets.length) {
+    return _perfClosedIndex;
+  }
+  const byGardenId = new Map();
+  const byLabel = new Map();
+  const add = (map, key, item) => {
+    if (!key) return;
+    let arr = map.get(key);
+    if (!arr) { arr = []; map.set(key, arr); }
+    arr.push(item);
+  };
+
+  for (let i = 0; i < tickets.length; i++) {
+    const t = tickets[i];
+    if (t.status !== 'טופלה') continue;
     const ctx = resolveTicketContext(t);
-    if (gardenObj && ctx.garden) return ctx.garden.id === gardenObj.id;
-    if (gardenObj) return t.kindergarten === gardenTicketKey(gardenObj) || t.kindergarten === fallbackLabel;
-    return ctx.displayName === fallbackLabel || t.kindergarten === fallbackLabel;
-  });
-  const closed = matching
-    .filter(t => t.status === 'טופלה')
-    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    if (ctx.garden && ctx.garden.id) {
+      add(byGardenId, ctx.garden.id, t);
+    } else {
+      add(byLabel, t.kindergarten, t);
+      if (ctx.displayName && ctx.displayName !== t.kindergarten) {
+        add(byLabel, ctx.displayName, t);
+      }
+    }
+  }
+
+  const sortNewest = (arr) => arr.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  byGardenId.forEach(sortNewest);
+  byLabel.forEach(sortNewest);
+
+  _perfClosedIndex = { byGardenId, byLabel };
+  _perfClosedTicketsRef = tickets;
+  _perfClosedTicketsLen = tickets.length;
+  return _perfClosedIndex;
+}
+
+function getLastMaintenanceInfoForGarden(gardenObj, fallbackLabel) {
+  const closedIdx = getClosedTicketsIndex();
+  let closed = [];
+  if (gardenObj && gardenObj.id) {
+    closed = closedIdx.byGardenId.get(gardenObj.id) || [];
+  } else {
+    closed = closedIdx.byLabel.get(fallbackLabel) || [];
+  }
 
   if (closed.length) {
     const latest = closed[0];
@@ -1617,6 +1786,7 @@ function loadLocalCache() {
       if (Array.isArray(parsed)) tickets = parsed;
     }
   } catch (e) {}
+  invalidatePerfCaches();
 }
 
 function saveLocalCache() {
@@ -1794,13 +1964,26 @@ function dispatchUrgentTicketAlert(ticketObj, options = {}) {
   }
 }
 
+function computeLightStateFingerprint() {
+  const tSig = tickets.map(t =>
+    `${t.id}|${t.kindergarten}|${t.town}|${t.status}|${t.priority}|${t.assigned_to}|${t.title}|${t.notes || ''}|${(t.materials || []).length}|${(t.photo_before || '').length}|${(t.photo_after || '').length}`
+  ).join('~');
+  const gSig = gardensList.map(g => `${g.id}|${g.name}|${g.town}|${g.region}|${g.address || ''}|${g.lat ?? ''}|${g.lng ?? ''}`).join('~');
+  const rSig = regionsList.join('|');
+  const mSig = areaManagersList.map(m => `${m.id}|${m.name}|${m.region}`).join('~');
+  const sSig = staffList.join('|');
+  const pSig = `${currentManagerPin}|${currentTeacherPin}|${currentTechPin}`;
+  return `${tickets.length}#${tSig}##${gardensList.length}#${gSig}##${rSig}##${mSig}##${sSig}##${pSig}`;
+}
+
 async function syncFromCloud(seedIfEmpty = false) {
   if (isSyncingNow) return;
   isSyncingNow = true;
-  setSyncState('syncing');
+  if (seedIfEmpty) setSyncState('syncing');
 
   try {
     if (offlineOutbox.length > 0) {
+      setSyncState('syncing');
       const flushed = await flushOfflineOutbox();
       if (!flushed) {
         setSyncState('offline', 'ממתין לחיבור לרשת לסנכרון התור');
@@ -1808,6 +1991,8 @@ async function syncFromCloud(seedIfEmpty = false) {
         return;
       }
     }
+
+    const prevFingerprint = (!seedIfEmpty && hasCompletedInitialCloudSync) ? computeLightStateFingerprint() : '';
 
     const [ticketsRes, configRes] = await Promise.all([
       sb.from('tickets').select('*').order('created_at', { ascending: false }),
@@ -1842,6 +2027,7 @@ async function syncFromCloud(seedIfEmpty = false) {
     }
 
     if (configRes.error) {
+      invalidatePerfCaches();
       setSyncState('sql_needed', 'הקריאות מסונכרנות, אך טבלת app_config חסרה. לחץ "הצג SQL" להוספה.');
       saveLocalCache();
       syncDirectoryControls();
@@ -1907,6 +2093,14 @@ async function syncFromCloud(seedIfEmpty = false) {
       await sb.from('app_config').upsert(upserts, { onConflict: 'key' });
     }
 
+    invalidatePerfCaches();
+    const nextFingerprint = prevFingerprint ? computeLightStateFingerprint() : '';
+    if (prevFingerprint && prevFingerprint === nextFingerprint) {
+      setSyncState('online');
+      isSyncingNow = false;
+      return;
+    }
+
     saveLocalCache();
     syncDirectoryControls();
     renderAll();
@@ -1927,6 +2121,7 @@ async function persistDirectoryState(undoSnapshotToUse = null, actionLabel = 'ע
     { key: 'staff', value: staffList, updated_at: nowIso }
   ];
 
+  invalidatePerfCaches();
   enqueueOfflineOp({ type: 'upsert_directory', key: 'directory_bundle', payload });
   saveLocalCache();
   syncDirectoryControls();

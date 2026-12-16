@@ -341,7 +341,7 @@
             <select id="teacherTownFilter" onchange="renderTeacherView()" class="w-full bg-slate-100 border border-slate-300 text-slate-900 text-xs font-bold rounded-xl px-2.5 py-2 outline-none"></select>
           </div>
         </div>
-        <input id="teacherSearchInput" oninput="renderTeacherView()" placeholder="🔍 חיפוש מהיר לפי שם מוסד, כתובת או יישוב..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-600" />
+        <input id="teacherSearchInput" oninput="debounceUi('teacherSearch', renderTeacherView)" placeholder="🔍 חיפוש מהיר לפי שם מוסד, כתובת או יישוב..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-600" />
       </div>
 
       <div id="teacherGardensList" class="space-y-3"></div>
@@ -412,7 +412,7 @@
 
       <!-- Search Bar -->
       <div class="relative">
-        <input id="techSearchInput" oninput="renderTechView()" placeholder="🔍 חיפוש מהיר לפי שם מוסד, כתובת, יישוב, אזור או תקלה..." class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 card-shadow outline-none focus:border-teal-500" />
+        <input id="techSearchInput" oninput="debounceUi('techSearch', renderTechView)" placeholder="🔍 חיפוש מהיר לפי שם מוסד, כתובת, יישוב, אזור או תקלה..." class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 card-shadow outline-none focus:border-teal-500" />
       </div>
 
       <div id="techTicketsList" class="space-y-3"></div>
@@ -515,7 +515,7 @@
 
       <!-- Search Input -->
       <div>
-        <input id="leadSearchInput" oninput="renderLeadView()" placeholder="🔍 חיפוש מוסד, כתובת, עיר, אזור או תקלה..." class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 card-shadow outline-none focus:border-teal-500" />
+        <input id="leadSearchInput" oninput="debounceUi('leadSearch', renderLeadView)" placeholder="🔍 חיפוש מוסד, כתובת, עיר, אזור או תקלה..." class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 card-shadow outline-none focus:border-teal-500" />
       </div>
 
       <div id="leadTicketsList" class="space-y-3"></div>
@@ -778,7 +778,7 @@
 
         <div class="flex items-center justify-between">
           <span class="text-xs font-extrabold text-slate-700">רשימת מוסדות (<span id="gardensCountBadge">0</span>)</span>
-          <input id="dirGardenSearch" oninput="renderDirectoryLists()" placeholder="סנן מוסדות..." class="bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold w-40" />
+          <input id="dirGardenSearch" oninput="debounceUi('dirSearch', renderDirectoryLists)" placeholder="סנן מוסדות..." class="bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold w-40" />
         </div>
         <div id="gardensManageList" class="space-y-2 max-h-64 overflow-y-auto pr-0.5"></div>
         <div class="pt-3 mt-2 border-t border-slate-200 flex items-center justify-between gap-2">
@@ -1529,7 +1529,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <label class="block text-[11px] font-bold text-slate-600 mb-1">חיפוש מוסד / כתובת:</label>
-            <input id="ttSearchInput" oninput="renderTransferGardensList()" placeholder="🔍 הקלד שם מוסד, רחוב או יישוב..." class="w-full bg-slate-50 border border-slate-300 focus:border-indigo-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+            <input id="ttSearchInput" oninput="debounceUi('ttSearch', renderTransferGardensList)" placeholder="🔍 הקלד שם מוסד, רחוב או יישוב..." class="w-full bg-slate-50 border border-slate-300 focus:border-indigo-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
           </div>
         </div>
 
@@ -1597,7 +1597,7 @@ NOTIFY pgrst, 'reload schema';</pre>
               </select>
             </div>
           </div>
-          <input id="wmrSearchInput" oninput="renderMultiWhatsAppTicketsList()" placeholder="🔍 חיפוש מהיר לפי תקלה, שם מוסד, כתובת או מזהה..." class="w-full bg-white border border-slate-300 focus:border-emerald-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+          <input id="wmrSearchInput" oninput="debounceUi('wmrSearch', renderMultiWhatsAppTicketsList)" placeholder="🔍 חיפוש מהיר לפי תקלה, שם מוסד, כתובת או מזהה..." class="w-full bg-white border border-slate-300 focus:border-emerald-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
           <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div class="flex items-center gap-1.5">
               <button type="button" onclick="selectAllFilteredMultiWa()" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg transition">☑️ בחר הכל בסינון</button>
@@ -1637,8 +1637,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v12"></script>
-  <script src="app-features.js?v=perach-split-v12"></script>
+  <script src="app-core.js?v=perach-split-v13"></script>
+  <script src="app-features.js?v=perach-split-v13"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-4 left-4 right-4 z-[60] max-w-lg mx-auto">
