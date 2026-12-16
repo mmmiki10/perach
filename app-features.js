@@ -1,3 +1,4 @@
+// Perach App Features v26
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {

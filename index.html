@@ -670,27 +670,218 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: CONSOLIDATED SHOPPING / PARTS LIST ==================== -->
-  <div id="shoppingModal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-        <div>
-          <h3 class="text-lg font-extrabold text-slate-900">🛒 רשימת הצטיידות וחלקים חסרים</h3>
-          <p class="text-xs text-slate-500">ריכוז אוטומטי מכל הקריאות המסומנות כ"ממתין לחלק"</p>
+  <!-- ==================== MODAL: CONSOLIDATED SHOPPING / PARTS LIST & INSTITUTION ROUTING ==================== -->
+  <div id="shoppingModal" onclick="if(event.target===this) closeShoppingModal()" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[94vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="w-10 h-10 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center text-xl">🛒</span>
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">רשימת קניות והצטיידות</h3>
+            <p class="text-[11px] text-slate-500">הכנסת רשימת קניות, ניתוב לכל מוסד וריכוז קריאות ממתינות לחלק</p>
+          </div>
         </div>
-        <button onclick="closeShoppingModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+        <button type="button" onclick="closeShoppingModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
       </div>
 
-      <div class="mt-3.5 space-y-3">
-        <div class="flex gap-2">
-          <button type="button" onclick="copyShoppingListWhatsApp()" id="copyShoppingBtn" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold py-2.5 px-3 rounded-xl shadow-sm transition">
-            💬 העתק רשימת קניות לוואטסאפ
-          </button>
+      <!-- 2 Main Tabs: View Shopping List | Add Single or Bulk List -->
+      <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl mt-3 text-xs font-extrabold shrink-0">
+        <button type="button" onclick="switchShoppingTab('list')" id="shoptab-list" class="py-2 px-2 rounded-lg bg-purple-700 text-white shadow-sm flex items-center justify-center gap-1.5 transition">
+          <span>🛒</span>
+          <span>רשימת קניות</span>
+          <span id="shopTabCountBadge" class="text-[10px] bg-white/25 text-white px-1.5 py-0.2 rounded-full">0</span>
+        </button>
+        <button type="button" onclick="switchShoppingTab('add')" id="shoptab-add" class="py-2 px-2 rounded-lg text-slate-600 hover:bg-white/70 flex items-center justify-center gap-1.5 transition">
+          <span>➕</span>
+          <span>הוסף רשימה / פריט</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: SHOPPING LIST VIEW -->
+      <div id="shoppanel-list" class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <!-- Grouping + WhatsApp Actions -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-2.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1 bg-white p-0.5 rounded-xl border border-slate-200 text-[11px] font-extrabold">
+              <button type="button" onclick="setShoppingGroupMode('category')" id="sgm-category" class="px-2.5 py-1.5 rounded-lg bg-purple-700 text-white transition">🏪 לפי קטגוריה</button>
+              <button type="button" onclick="setShoppingGroupMode('institution')" id="sgm-institution" class="px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition">🏫 לפי מוסד</button>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="shareShoppingListWhatsApp()" class="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-[11px] font-extrabold py-1.5 px-2.5 rounded-xl shadow-xs transition">
+                💬 וואטסאפ
+              </button>
+              <button type="button" onclick="copyShoppingListWhatsApp()" id="copyShoppingBtn" class="bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-extrabold py-1.5 px-2.5 rounded-xl transition">
+                📋 העתק
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-1.5">
+            <input id="shopListSearchInput" oninput="debounceUi('shopSearch', renderShoppingList)" placeholder="🔍 חפש פריט, מוסד, יישוב או קטגוריה..." class="w-full bg-white border border-slate-300 focus:border-purple-600 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 outline-none" />
+            <select id="shopStatusFilter" onchange="renderShoppingList()" class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-slate-800 outline-none">
+              <option value="ALL">הכל</option>
+              <option value="TO_BUY">🛒 לקנות בלבד</option>
+              <option value="BOUGHT">✅ נקנה (למסירה למוסד)</option>
+              <option value="UNROUTED">⚠️ ללא מוסד (לניתוב)</option>
+            </select>
+          </div>
         </div>
 
-        <div id="shoppingListContainer" class="space-y-2.5"></div>
+        <div id="shoppingListContainer" class="space-y-3"></div>
+      </div>
 
-        <button type="button" onclick="closeShoppingModal()" class="w-full bg-slate-900 text-white font-bold py-3 rounded-xl">סגור</button>
+      <!-- TAB 2: ADD SINGLE ITEM OR BULK SHOPPING LIST WITH ROUTING -->
+      <div id="shoppanel-add" class="hidden mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <!-- Sub-Mode Toggle: Single Item vs Paste Whole List -->
+        <div class="grid grid-cols-2 gap-1 bg-purple-50 border border-purple-200 p-1 rounded-xl text-xs font-extrabold">
+          <button type="button" onclick="switchShoppingAddMode('single')" id="sam-single" class="py-1.5 px-2 rounded-lg bg-purple-700 text-white shadow-xs transition">✏️ פריט בודד</button>
+          <button type="button" onclick="switchShoppingAddMode('bulk')" id="sam-bulk" class="py-1.5 px-2 rounded-lg text-purple-900 hover:bg-white/70 transition">📋 הדבקת רשימה (כמה פריטים)</button>
+        </div>
+
+        <!-- ADD MODE A: SINGLE ITEM -->
+        <form id="shopSingleForm" onsubmit="submitSingleShoppingItem(event)" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_92px] gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">שם הפריט / החומר לקנייה *</label>
+              <input id="shopSingleName" required oninput="onShopSingleNameTyping()" placeholder="למשל: ברז ניל 1/2, צילינדר 70 מ״מ, גוף לד..." class="w-full bg-white border border-slate-300 focus:border-purple-600 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 outline-none" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">כמות</label>
+              <input id="shopSingleQty" type="number" min="1" max="999" value="1" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-extrabold text-center text-slate-900 outline-none" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">קטגוריה (מחלקה בחנות):</label>
+            <select id="shopSingleCategory" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none">
+              <option value="אינסטלציה">💧 אינסטלציה</option>
+              <option value="חשמל">💡 חשמל</option>
+              <option value="מיזוג">❄️ מיזוג</option>
+              <option value="נגרות ואלומיניום">🚪 נגרות ואלומיניום</option>
+              <option value="מסגרות ובנייה">🔧 מסגרות ובנייה</option>
+              <option value="בטיחות וחצר">🛡️ בטיחות וחצר</option>
+              <option value="כללי" selected>📦 כללי</option>
+            </select>
+          </div>
+
+          <!-- Route to Institution Picker -->
+          <div class="bg-white border border-purple-200 rounded-xl p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs font-extrabold text-purple-950">🏫 ניתוב למוסד:</label>
+              <span id="shopSingleGardenMatchCount" class="text-[10px] font-bold text-slate-500"></span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <select id="shopSingleRegionFilter" onchange="populateShopSingleGardenOptions()" class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none"></select>
+              <input id="shopSingleGardenSearch" oninput="debounceUi('shopSingleGSearch', populateShopSingleGardenOptions, 100)" placeholder="🔍 חפש שם מוסד / יישוב / כתובת..." class="bg-slate-50 border border-slate-300 focus:border-purple-600 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none" />
+            </div>
+            <select id="shopSingleGardenSelect" class="w-full bg-purple-50/70 border border-purple-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">הערה / מידה / דגם (אופציונלי):</label>
+            <input id="shopSingleNotes" placeholder="למשל: אורך 70 מ״מ עם 3 מפתחות / צבע לבן..." class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none" />
+          </div>
+
+          <button type="submit" class="w-full bg-purple-700 hover:bg-purple-800 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition">
+            ➕ הוסף לרשימת הקניות
+          </button>
+        </form>
+
+        <!-- ADD MODE B: BULK PASTE LIST WITH SMART INSTITUTION ROUTING -->
+        <div id="shopBulkPanel" class="hidden space-y-3">
+          <div class="bg-sky-50 border border-sky-200 rounded-2xl p-3 text-xs text-sky-950 space-y-1.5">
+            <div class="font-extrabold text-sky-900">💡 אפשר להדביק רשימת קניות שלמה ולנתב כל פריט למוסד שלו!</div>
+            <p class="text-[11px] font-semibold leading-relaxed">
+              כתוב פריט בכל שורה. אפשר לרשום גם <b>כמות</b> ו<b>שם מוסד</b> באותה שורה (למשל <code class="bg-white px-1 rounded border border-sky-200">גן שקד - 2 ברז ניל</code>) או כותרת של שם מוסד מעל הפריטים שלו — והמערכת תנתב אותם אוטומטית.
+            </p>
+          </div>
+
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+            <div class="space-y-1.5">
+              <label class="block text-[11px] font-extrabold text-slate-700">🏫 מוסד ברירת מחדל (אם כל הרשימה היא לאותו מוסד):</label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <input id="shopBulkDefaultSearch" oninput="debounceUi('shopBulkDefSearch', populateShopBulkDefaultGardenOptions, 100)" placeholder="🔍 סנן מוסד ברירת מחדל..." class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none" />
+                <select id="shopBulkDefaultGarden" onchange="reanalyzeBulkShoppingText()" class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-slate-900 outline-none"></select>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-[11px] font-bold text-slate-700">הדבק או הקלד את רשימת הקניות (פריט בכל שורה):</label>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="pasteBulkShoppingFromClipboard()" class="text-[11px] font-extrabold text-purple-800 hover:underline">📋 הדבק מהלוח</button>
+                  <button type="button" onclick="clearBulkShoppingInput()" class="text-[11px] font-bold text-slate-500 hover:text-rose-600">נקה</button>
+                </div>
+              </div>
+              <textarea id="shopBulkTextarea" rows="5" oninput="reanalyzeBulkShoppingText()" placeholder="דוגמה:&#10;גן שקד אריאל:&#10;2 ברז ניל&#10;סיפון שרשורי&#10;גן רימון - צילינדר 70 מ״מ&#10;3 נורות לד E27" class="w-full bg-white border border-slate-300 focus:border-purple-600 rounded-xl p-2.5 text-xs font-semibold text-slate-900 outline-none"></textarea>
+            </div>
+          </div>
+
+          <!-- Parsed Bulk Preview & Per-Item Institution Routing -->
+          <div id="shopBulkPreviewWrapper" class="hidden space-y-2.5">
+            <div class="flex items-center justify-between px-1">
+              <span class="text-xs font-extrabold text-slate-800">🎯 בדיקת פריטים וניתוב למוסדות (<span id="shopBulkParsedCount">0</span>):</span>
+              <span id="shopBulkUnroutedBadge" class="hidden text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full"></span>
+            </div>
+            <div id="shopBulkPreviewList" class="space-y-2 max-h-64 overflow-y-auto pr-0.5"></div>
+            <button type="button" id="shopBulkSaveBtn" onclick="commitBulkShoppingItems()" class="w-full bg-purple-700 hover:bg-purple-800 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition">
+              ✅ הוסף פריטים לרשימת הקניות
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
+        <button type="button" onclick="switchShoppingTab('add')" id="shopQuickAddFooterBtn" class="bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-xs px-3.5 py-2.5 rounded-xl shadow-xs transition">➕ הוסף פריטים</button>
+        <button type="button" onclick="closeShoppingModal()" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-2.5 rounded-xl transition">סגור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ROUTE / ASSIGN SHOPPING ITEM TO INSTITUTION ==================== -->
+  <div id="shoppingRouteModal" onclick="if(event.target===this) closeShoppingRouteModal()" style="z-index: 75;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-9 h-9 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center text-lg">🏫</span>
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">ניתוב פריט קנייה למוסד</h3>
+            <p class="text-[11px] text-slate-500">בחר לאיזה מוסד לשייך את הפריט (או מלאי כללי לרכב)</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeShoppingRouteModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <div class="bg-purple-50 border border-purple-200 rounded-xl p-3">
+          <div class="text-[11px] font-bold text-purple-800">פריט לניתוב:</div>
+          <div id="srmItemLabel" class="text-sm font-extrabold text-slate-900 mt-0.5"></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">סינון לפי אזור:</label>
+            <select id="srmRegionFilter" onchange="renderShoppingRouteGardensList()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 outline-none"></select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">חיפוש מוסד / כתובת:</label>
+            <input id="srmSearchInput" oninput="debounceUi('srmSearch', renderShoppingRouteGardensList, 100)" placeholder="🔍 הקלד חלק משם מוסד, רחוב או יישוב..." class="w-full bg-slate-50 border border-slate-300 focus:border-purple-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold text-slate-700">בחר יעד:</span>
+          <span id="srmMatchCount" class="text-[11px] font-bold text-slate-500"></span>
+        </div>
+
+        <div id="srmGardensList" class="space-y-1.5 max-h-64 overflow-y-auto pr-0.5"></div>
+      </div>
+
+      <div class="flex gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
+        <button type="button" id="srmConfirmBtn" onclick="confirmShoppingItemRoute()" class="flex-1 bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition">
+          🏫 שמור ניתוב למוסד
+        </button>
+        <button type="button" onclick="closeShoppingRouteModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm">ביטול</button>
       </div>
     </div>
   </div>
@@ -1722,7 +1913,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 25)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 26)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -1990,8 +2181,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v25"></script>
-  <script src="app-features.js?v=perach-split-v25"></script>
+  <script src="app-core.js?v=perach-split-v26"></script>
+  <script src="app-features.js?v=perach-split-v26"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">
