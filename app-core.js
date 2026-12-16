@@ -18,6 +18,8 @@ const STORAGE_KEY_TEACHER_PIN = 'perach_shomron_teacher_pin_v5';
 const STORAGE_KEY_TECH_PIN = 'perach_shomron_tech_pin_v5';
 const SESSION_EDIT_MODE_KEY = 'perach_shomron_edit_mode_v5';
 const SESSION_AUTH_KEY = 'perach_shomron_authenticated_v5';
+const SESSION_DAILY_ROUTE_OPEN_KEY = 'perach_shomron_daily_route_open_v1';
+const SESSION_DAILY_ROUTE_TAB_KEY = 'perach_shomron_daily_route_tab_v1';
 
 const DEFAULT_MANAGER_PIN = '1234';
 const DEFAULT_TEACHER_PIN = '1234';
@@ -513,6 +515,7 @@ function completeGateLogin(targetMode) {
   applyGateVisibility();
   updateEditModeUi(true);
   renderAll();
+  restoreDailyRouteIfPinned();
 }
 
 function initEditModeState() {
@@ -898,6 +901,8 @@ function lockEditMode() {
   try {
     sessionStorage.removeItem(SESSION_AUTH_KEY);
     sessionStorage.removeItem(SESSION_EDIT_MODE_KEY);
+    sessionStorage.removeItem(SESSION_DAILY_ROUTE_OPEN_KEY);
+    sessionStorage.removeItem(SESSION_DAILY_ROUTE_TAB_KEY);
   } catch (e) {}
   ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'].forEach(id => {
     const el = document.getElementById(id);
@@ -2901,6 +2906,7 @@ function openShoppingModal() {
 }
 
 function closeShoppingModal() {
+  setTimeout(() => { if (typeof restoreDailyRouteIfPinned === 'function' && !isAnyModalOpen()) restoreDailyRouteIfPinned(); }, 0);
   document.getElementById('shoppingModal').classList.add('hidden');
   flushPendingSyncIfIdle();
 }
@@ -3535,6 +3541,7 @@ function clearGardenGps() {
 }
 
 function closeAddressModal() {
+  setTimeout(() => { if (typeof restoreDailyRouteIfPinned === 'function' && !isAnyModalOpen()) restoreDailyRouteIfPinned(); }, 0);
   document.getElementById('addressModal').classList.add('hidden');
   activeAddressGardenId = null;
   flushPendingSyncIfIdle();
@@ -4193,8 +4200,43 @@ function toggleGardenInDailyRoute(gardenId) {
   }
 }
 
+function setDailyRoutePinnedState(isOpen, tabName = '') {
+  try {
+    if (isOpen) {
+      sessionStorage.setItem(SESSION_DAILY_ROUTE_OPEN_KEY, '1');
+      if (tabName) sessionStorage.setItem(SESSION_DAILY_ROUTE_TAB_KEY, tabName);
+    } else {
+      sessionStorage.removeItem(SESSION_DAILY_ROUTE_OPEN_KEY);
+      sessionStorage.removeItem(SESSION_DAILY_ROUTE_TAB_KEY);
+    }
+  } catch (e) {}
+}
+
+function isDailyRoutePinnedOpen() {
+  try {
+    return sessionStorage.getItem(SESSION_DAILY_ROUTE_OPEN_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+function restoreDailyRouteIfPinned() {
+  if (!isAuthenticatedSession || editMode === 'teacher') return;
+  if (!isDailyRoutePinnedOpen()) return;
+  const modal = document.getElementById('dailyRouteModal');
+  if (!modal || !modal.classList.contains('hidden')) return;
+  let savedTab = 'route';
+  try {
+    savedTab = sessionStorage.getItem(SESSION_DAILY_ROUTE_TAB_KEY) || 'route';
+  } catch (e) {}
+  openDailyRouteModal(savedTab);
+}
+
 function switchDailyRouteTab(tab) {
   activeDailyRouteTab = tab;
+  if (isDailyRoutePinnedOpen()) {
+    setDailyRoutePinnedState(true, tab);
+  }
   const tabs = ['route', 'checklist', 'dict'];
   tabs.forEach(t => {
     const btn = document.getElementById('drtab-' + t);
@@ -4232,6 +4274,7 @@ function switchDailyRouteTab(tab) {
 }
 
 function openDailyRouteModal(defaultTab = 'route') {
+  setDailyRoutePinnedState(true, defaultTab);
   renderDailyRouteModal();
   renderTruckLoadingChecklist();
   switchDailyRouteTab(defaultTab);
@@ -4239,6 +4282,7 @@ function openDailyRouteModal(defaultTab = 'route') {
 }
 
 function closeDailyRouteModal() {
+  setDailyRoutePinnedState(false);
   document.getElementById('dailyRouteModal')?.classList.add('hidden');
   flushPendingSyncIfIdle();
 }
@@ -4500,7 +4544,7 @@ function renderDailyRouteModal() {
               </div>
               <div class="flex items-center gap-1 shrink-0">
                 <button type="button" onclick="markTicketDoneFromRoute('${escapeAttr(t.id)}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg shadow-xs transition">✅ טופלה</button>
-                <button type="button" onclick="closeDailyRouteModal(); openWorkModal('${escapeAttr(t.id)}')" class="bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold px-2 py-1.5 rounded-lg transition">🛠️</button>
+                <button type="button" onclick="openWorkModalFromDailyRoute('${escapeAttr(t.id)}')" class="bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold px-2 py-1.5 rounded-lg transition">🛠️</button>
               </div>
             </div>
           `).join('')}
@@ -5135,4 +5179,113 @@ function resetMaterialsDictionaryToDefault() {
   persistMaterialsDictionaryState();
   renderMaterialsDictionaryTab();
   renderTruckLoadingChecklist();
+}
+
+function openWorkModalFromDailyRoute(ticketId) {
+  setDailyRoutePinnedState(true, activeDailyRouteTab || 'route');
+  const drModal = document.getElementById('dailyRouteModal');
+  if (drModal) drModal.classList.add('hidden');
+  if (typeof openWorkModal === 'function') {
+    openWorkModal(ticketId);
+  }
+}
+
+// ==================== ANDROID / MOBILE BACK-SWIPE GUARD ("החלק פעם נוספת לסגירה") ====================
+let _lastExitSwipeTs = 0;
+let _exitToastTimer = null;
+let _backGuardInitialized = false;
+
+function showExitSwipeToast() {
+  const bar = document.getElementById('exitAppToastBar');
+  if (!bar) return;
+  bar.classList.remove('hidden');
+  if (_exitToastTimer) clearTimeout(_exitToastTimer);
+  _exitToastTimer = setTimeout(() => {
+    bar.classList.add('hidden');
+  }, 2400);
+}
+
+function closeTopmostSubModalIfOpen() {
+  // Ordered from highest z-index / innermost sub-modal down to main modals
+  const subModalClosers = [
+    { id: 'imageModal', close: () => document.getElementById('imageModal')?.classList.add('hidden') },
+    { id: 'waMultiReportModal', close: () => { if (typeof closeMultiWhatsAppReportModal === 'function') closeMultiWhatsAppReportModal(); } },
+    { id: 'transferTicketModal', close: () => { if (typeof closeTransferTicketModal === 'function') closeTransferTicketModal(); } },
+    { id: 'changePinModal', close: () => { if (typeof closeChangePinModal === 'function') closeChangePinModal(); } },
+    { id: 'pinUnlockModal', close: () => { if (typeof closePinUnlockModal === 'function') closePinUnlockModal(); } },
+    { id: 'addressModal', close: () => { if (typeof closeAddressModal === 'function') closeAddressModal(); } },
+    { id: 'workModal', close: () => { if (typeof closeWorkModal === 'function') closeWorkModal(); } },
+    { id: 'newTicketModal', close: () => { if (typeof closeNewTicketModal === 'function') closeNewTicketModal(); } },
+    { id: 'directoryModal', close: () => { if (typeof closeDirectoryModal === 'function') closeDirectoryModal(); } },
+    { id: 'shoppingModal', close: () => { if (typeof closeShoppingModal === 'function') closeShoppingModal(); } },
+    { id: 'whatsappHubModal', close: () => { if (typeof closeWhatsAppHubModal === 'function') closeWhatsAppHubModal(); } },
+    { id: 'reportScannerModal', close: () => { if (typeof closeReportScannerModal === 'function') closeReportScannerModal(); } },
+    { id: 'sqlModal', close: () => { if (typeof closeSqlModal === 'function') closeSqlModal(); } },
+    { id: 'installHelpModal', close: () => { if (typeof closeInstallHelpModal === 'function') closeInstallHelpModal(); } },
+    { id: 'appMenuModal', close: () => { if (typeof closeAppMenuModal === 'function') closeAppMenuModal(); } }
+  ];
+
+  for (const item of subModalClosers) {
+    const el = document.getElementById(item.id);
+    if (el && !el.classList.contains('hidden')) {
+      item.close();
+      return true;
+    }
+  }
+  return false;
+}
+
+function initMobileDoubleBackExitGuard() {
+  if (_backGuardInitialized) return;
+  _backGuardInitialized = true;
+
+  try {
+    window.history.replaceState({ perachGuard: 'base' }, document.title, window.location.href);
+    window.history.pushState({ perachGuard: 'trap' }, document.title, window.location.href);
+  } catch (e) {}
+
+  window.addEventListener('popstate', function() {
+    const now = Date.now();
+
+    // 1. If a sub-modal (like editing a ticket, lightbox, menu, etc.) is open -> close ONLY that sub-modal and keep the user inside the app / "הסבב שלי"
+    if (closeTopmostSubModalIfOpen()) {
+      try {
+        window.history.pushState({ perachGuard: 'trap' }, document.title, window.location.href);
+      } catch (e) {}
+      return;
+    }
+
+    // 2. If user is inside "הסבב שלי" and swipes back -> close "הסבב שלי" cleanly to main screen (or require double swipe)
+    const drModal = document.getElementById('dailyRouteModal');
+    if (drModal && !drModal.classList.contains('hidden')) {
+      if (now - _lastExitSwipeTs < 2400) {
+        _lastExitSwipeTs = 0;
+        document.getElementById('exitAppToastBar')?.classList.add('hidden');
+        closeDailyRouteModal();
+      } else {
+        _lastExitSwipeTs = now;
+        showExitSwipeToast();
+      }
+      try {
+        window.history.pushState({ perachGuard: 'trap' }, document.title, window.location.href);
+      } catch (e) {}
+      return;
+    }
+
+    // 3. On the main screen -> require 2nd swipe within 2.4s to exit the app
+    if (now - _lastExitSwipeTs < 2400) {
+      _lastExitSwipeTs = 0;
+      document.getElementById('exitAppToastBar')?.classList.add('hidden');
+      try {
+        window.history.back();
+      } catch (e) {}
+      return;
+    }
+
+    _lastExitSwipeTs = now;
+    showExitSwipeToast();
+    try {
+      window.history.pushState({ perachGuard: 'trap' }, document.title, window.location.href);
+    } catch (e) {}
+  });
 }

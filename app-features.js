@@ -1370,12 +1370,21 @@ async function importScannedMaintenanceItems() {
 // ==================== INIT & SAVE TICKETS ====================
 async function initApp() {
   initEditModeState();
+  if (typeof initMobileDoubleBackExitGuard === 'function') {
+    initMobileDoubleBackExitGuard();
+  }
   loadLocalCache();
   updateOfflineQueueBanner();
   syncDirectoryControls();
   renderAll();
+  if (typeof restoreDailyRouteIfPinned === 'function') {
+    restoreDailyRouteIfPinned();
+  }
   setupRealtime();
   await syncFromCloud(true);
+  if (typeof restoreDailyRouteIfPinned === 'function') {
+    restoreDailyRouteIfPinned();
+  }
   await handleIncomingUrlParams();
 
   setInterval(() => {
@@ -2995,6 +3004,7 @@ function renderNewTicketPhotoPreview() {
 }
 
 function closeNewTicketModal() {
+  setTimeout(() => { if (typeof restoreDailyRouteIfPinned === 'function' && !isAnyModalOpen()) restoreDailyRouteIfPinned(); }, 0);
   document.getElementById('newTicketModal').classList.add('hidden');
   document.getElementById('newTicketForm').reset();
   const qs = document.getElementById('ntQuickSearch');
@@ -3180,6 +3190,9 @@ function openWorkModal(ticketId) {
 function closeWorkModal() {
   document.getElementById('workModal').classList.add('hidden');
   activeWorkTicketId = null;
+  if (typeof restoreDailyRouteIfPinned === 'function') {
+    restoreDailyRouteIfPinned();
+  }
   flushPendingSyncIfIdle();
 }
 
@@ -3352,6 +3365,7 @@ function openTransferTicketModal(ticketId) {
 }
 
 function closeTransferTicketModal() {
+  setTimeout(() => { if (typeof restoreDailyRouteIfPinned === 'function' && !isAnyModalOpen()) restoreDailyRouteIfPinned(); }, 0);
   document.getElementById('transferTicketModal').classList.add('hidden');
   activeTransferTicketId = null;
   selectedTransferGardenId = null;
@@ -3535,6 +3549,7 @@ function openMultiWhatsAppReportForGarden(gardenId, fallbackLabel = '') {
 }
 
 function closeMultiWhatsAppReportModal() {
+  setTimeout(() => { if (typeof restoreDailyRouteIfPinned === 'function' && !isAnyModalOpen()) restoreDailyRouteIfPinned(); }, 0);
   const modal = document.getElementById('waMultiReportModal');
   if (modal) {
     modal.classList.add('hidden');
