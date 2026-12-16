@@ -107,6 +107,9 @@ let shoppingGroupMode = 'category'; // 'category' | 'institution'
 let parsedBulkShoppingDrafts = [];
 let activeRoutingShoppingItemId = null;
 let selectedRouteShoppingGardenId = '';
+let pendingNoTicketPromptState = null; // { mode: 'single'|'bulk'|'existing', item, bulkUnmatched, bulkLinked, existingItemId }
+let activeLinkingShoppingItemId = null;
+let selectedLinkTicketId = '';
 let archiveLoaded = false;
 let archiveLoading = false;
 let archiveClosedCount = 0;
@@ -918,7 +921,7 @@ function lockEditMode() {
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_OPEN_KEY);
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_TAB_KEY);
   } catch (e) {}
-  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'].forEach(id => {
+  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
@@ -1666,7 +1669,7 @@ function buildNavigationInfo(gardenObj, fallbackLabel, fallbackTown) {
 }
 
 function isAnyModalOpen() {
-  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'shoppingRouteModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'];
+  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'];
   return modalIds.some(id => {
     const el = document.getElementById(id);
     return el && !el.classList.contains('hidden');
@@ -2261,7 +2264,7 @@ function computeLightStateFingerprint() {
   const sSig = staffList.join('|');
   const tmSig = Object.keys(ticketMetaMap).length;
   const mdSig = materialsDictionary.map(r => `${r.id}|${r.label}|${(r.keywords || []).join(',')}|${(r.materials || []).join(',')}`).join('~');
-  const shSig = shoppingItems.map(s => `${s.id}|${s.name}|${s.qty}|${s.category}|${s.gardenId || ''}|${s.status}`).join('~');
+  const shSig = shoppingItems.map(s => `${s.id}|${s.name}|${s.qty}|${s.category}|${s.gardenId || ''}|${s.ticketId || ''}|${s.status}`).join('~');
   const pSig = `${currentManagerPin}|${currentTeacherPin}|${currentTechPin}|${archiveClosedCount}`;
   return `${tickets.length}#${tSig}##${gardensList.length}#${gSig}##${rSig}##${mSig}##${sSig}##${tmSig}##${mdSig}##${shSig}##${pSig}`;
 }
@@ -2541,7 +2544,7 @@ function syncDirectoryControls() {
   document.getElementById('admRegionCount').textContent = String(regions.length);
   document.getElementById('admGardenCount').textContent = String(gardensList.length);
 
-  const waitingCount = tickets.filter(t => t.status === 'ממתין לחלק').length + shoppingItems.length;
+  const waitingCount = getUncoveredWaitingTickets(tickets.filter(t => t.status === 'ממתין לחלק')).length + shoppingItems.length;
   const menuShopBadge = document.getElementById('menuShoppingBadge');
   if (menuShopBadge) menuShopBadge.textContent = String(waitingCount);
   const bottomShopBadge = document.getElementById('bottomShoppingBadge');
@@ -2925,7 +2928,7 @@ function toggleGardenClosedHistory(gardenKey) {
   renderAll();
 }
 
-// ==================== CONSOLIDATED SHOPPING MODAL & INSTITUTION ROUTING ====================
+// ==================== CONSOLIDATED SHOPPING MODAL, INSTITUTION ROUTING & OPEN-TICKET LINKING ====================
 function normalizeShoppingItem(item, idx = 0) {
   const qty = Math.max(1, parseInt(item && item.qty, 10) || 1);
   return {
@@ -2937,6 +2940,8 @@ function normalizeShoppingItem(item, idx = 0) {
     gardenLabel: String((item && item.gardenLabel) || '').trim(),
     town: String((item && item.town) || '').trim(),
     region: String((item && item.region) || '').trim(),
+    ticketId: String((item && item.ticketId) || '').trim(),
+    ticketTitle: String((item && item.ticketTitle) || '').trim(),
     notes: String((item && item.notes) || '').trim(),
     status: (item && item.status === 'bought') ? 'bought' : 'to_buy',
     created_at: (item && item.created_at) ? String(item.created_at) : new Date().toISOString()
@@ -2963,6 +2968,7 @@ async function persistShoppingItemsState(undoSnap = null, actionLabel = 'עוד�
   saveLocalCache();
   syncDirectoryControls();
   renderShoppingList();
+  renderAll();
   const drModal = document.getElementById('dailyRouteModal');
   if (drModal && !drModal.classList.contains('hidden')) {
     renderDailyRouteModal();
@@ -2996,6 +3002,13 @@ function resolveShoppingItemGarden(item) {
   if (!g && item.gardenLabel) {
     g = findGardenRecord(item.gardenLabel, item.town || '');
   }
+  if (!g && item.ticketId) {
+    const tk = tickets.find(x => x.id === item.ticketId);
+    if (tk) {
+      const ctx = resolveTicketContext(tk);
+      if (ctx.garden) g = ctx.garden;
+    }
+  }
   return {
     garden: g,
     isRouted: Boolean(g || item.gardenLabel),
@@ -3004,6 +3017,211 @@ function resolveShoppingItemGarden(item) {
     region: (g && g.region) || item.region || '',
     address: (g && g.address) || ''
   };
+}
+
+function resolveShoppingItemTicket(item) {
+  if (!item || !item.ticketId) return null;
+  return tickets.find(x => String(x.id) === String(item.ticketId)) || null;
+}
+
+// ==================== SMART OPEN-TICKET MATCHING FOR SHOPPING ITEMS ====================
+function getDictionaryFaultKeywordsForMaterial(itemName) {
+  const kwSet = new Set();
+  const clean = String(itemName || '').trim();
+  if (!clean) return [];
+  const itemTokens = normalizeHebrewFinals(normalizeSearchText(clean))
+    .split(' ')
+    .filter(w => w.length >= 2);
+
+  (materialsDictionary || []).forEach(rule => {
+    const mats = Array.isArray(rule.materials) ? rule.materials : [];
+    const hit = mats.some(m => {
+      if (matchesSmartSearch(m, clean) || matchesSmartSearch(clean, m)) return true;
+      const mNorm = normalizeHebrewFinals(normalizeSearchText(m));
+      return itemTokens.some(tok => tok.length >= 3 && mNorm.includes(tok));
+    });
+    if (hit) {
+      (rule.keywords || []).forEach(kw => { if (kw) kwSet.add(kw); });
+    }
+  });
+  return Array.from(kwSet);
+}
+
+function findMatchingOpenTicketsForShoppingItem(itemName, category = '', gardenId = '') {
+  const cleanName = String(itemName || '').trim();
+  const cat = String(category || '').trim() || guessShoppingCategoryFromText(cleanName);
+  const openTickets = tickets.filter(t => t.status !== 'טופלה');
+  if (!openTickets.length) return [];
+
+  // Scope: if gardenId is given, restrict strictly to that institution's open tickets
+  let pool = openTickets;
+  if (gardenId) {
+    const targetG = gardensList.find(g => g.id === gardenId);
+    pool = openTickets.filter(t => {
+      const ctx = resolveTicketContext(t);
+      if (ctx.garden && ctx.garden.id === gardenId) return true;
+      if (targetG && (t.kindergarten === gardenTicketKey(targetG) || ctx.displayName === gardenDisplayTitle(targetG))) return true;
+      return false;
+    });
+  }
+  if (!pool.length) return [];
+
+  const itemTokens = normalizeHebrewFinals(normalizeSearchText(cleanName))
+    .split(' ')
+    .filter(w => w.length >= 2 && !/^\d+$/.test(w));
+  const dictKeywords = getDictionaryFaultKeywordsForMaterial(cleanName);
+
+  const scored = [];
+  pool.forEach(t => {
+    const ctx = resolveTicketContext(t);
+    const ticketHay = `${t.title || ''} ${t.description || ''} ${t.notes || ''}`;
+    const ticketHayNorm = normalizeHebrewFinals(normalizeSearchText(ticketHay));
+    const matsArr = Array.isArray(t.materials) ? t.materials : [];
+
+    let score = 0;
+    const reasons = [];
+
+    // 1. Direct match against existing materials on the ticket
+    if (cleanName && matsArr.some(m => matchesSmartSearch(m, cleanName) || matchesSmartSearch(cleanName, m.replace(/^חסר:\s*/, '')))) {
+      score += 60;
+      reasons.push('החלק כבר רשום בקריאה');
+    }
+
+    // 2. Direct token/word overlap between item name and ticket title/description
+    const directHits = itemTokens.filter(tok => tok.length >= 3 && ticketHayNorm.includes(tok));
+    if (directHits.length > 0) {
+      score += 45 + Math.min(20, directHits.length * 8);
+      reasons.push(`תואם לתיאור התקלה (${directHits[0]})`);
+    }
+
+    // 3. Semantic match via Smart Materials Dictionary (e.g. "ברז ניל" <-> "נזילה בכיור")
+    if (dictKeywords.length > 0) {
+      const kwHit = dictKeywords.find(kw => matchesSmartSearch(ticketHay, kw));
+      if (kwHit) {
+        score += 38;
+        if (!reasons.length) reasons.push(`מתאים לסוג התקלה (${kwHit})`);
+      }
+    }
+
+    // 4. Category match
+    if (cat && cat !== 'כללי' && t.category === cat) {
+      score += gardenId ? 28 : 18;
+      if (!reasons.length) reasons.push(`אותו תחום (${cat})`);
+    }
+
+    // 5. Waiting for part boost
+    if (t.status === 'ממתין לחלק' && score > 0) {
+      score += 14;
+    }
+
+    // Only keep real matches (or if gardenId is specified, keep all open tickets at that garden with base score so user can still pick manually)
+    const isStrongMatch = score >= 28;
+    if (isStrongMatch || (gardenId && score >= 0)) {
+      scored.push({
+        ticket: t,
+        score,
+        isStrongMatch,
+        reason: reasons[0] || (gardenId ? 'קריאה פתוחה במוסד זה' : 'קריאה פתוחה'),
+        gardenObj: ctx.garden,
+        gardenLabel: ctx.displayName || t.kindergarten || ''
+      });
+    }
+  });
+
+  // If no gardenId was chosen, return ONLY genuine strong matches (score >= 38) so we don't match random tickets across Israel
+  const filtered = gardenId
+    ? scored
+    : scored.filter(x => x.score >= 38);
+
+  return filtered.sort((a, b) => b.score - a.score);
+}
+
+function formatMaterialLabelForTicket(item) {
+  const base = String((item && item.name) || '').trim();
+  if (!base) return '';
+  const qtyNum = Math.max(1, parseInt(item && item.qty, 10) || 1);
+  const withQty = qtyNum > 1 ? `${base} (×${qtyNum})` : base;
+  return (item && item.status === 'bought') ? withQty : `חסר: ${withQty}`;
+}
+
+function upsertTicketMaterialInPlace(ticketObj, item, removeMode = false) {
+  if (!ticketObj || !item || !item.name) return false;
+  const targetNorm = normalizeMaterialKey(item.name);
+  const curMats = Array.isArray(ticketObj.materials) ? [...ticketObj.materials] : [];
+  const nextMats = curMats.filter(m => {
+    const clean = String(m || '').replace(/^חסר:\s*/, '').replace(/\s*\(×\d+\)\s*$/, '').trim();
+    return normalizeMaterialKey(clean) !== targetNorm;
+  });
+
+  if (!removeMode) {
+    const entry = formatMaterialLabelForTicket(item);
+    if (entry) nextMats.push(entry);
+  }
+
+  let nextStatus = ticketObj.status;
+  if (!removeMode) {
+    if (item.status !== 'bought' && nextStatus === 'פתוחה') {
+      nextStatus = 'ממתין לחלק';
+    } else if (item.status === 'bought' && nextStatus === 'ממתין לחלק') {
+      const stillMissing = nextMats.some(m => String(m || '').startsWith('חסר:'));
+      if (!stillMissing) nextStatus = 'בטיפול';
+    }
+  } else if (nextStatus === 'ממתין לחלק') {
+    const stillMissing = nextMats.some(m => String(m || '').startsWith('חסר:'));
+    if (!stillMissing) nextStatus = 'בטיפול';
+  }
+
+  const idx = tickets.findIndex(x => x.id === ticketObj.id);
+  if (idx < 0) return false;
+  const updated = {
+    ...tickets[idx],
+    status: nextStatus,
+    materials: nextMats
+  };
+  tickets[idx] = updated;
+  enqueueOfflineOp({
+    type: 'upsert_ticket',
+    key: updated.id,
+    payload: {
+      id: updated.id,
+      town: updated.town || extractTownFromGarden(updated.kindergarten),
+      kindergarten: updated.kindergarten,
+      category: updated.category,
+      title: updated.title,
+      description: updated.description || '',
+      priority: updated.priority,
+      status: updated.status,
+      assigned_to: updated.assigned_to,
+      materials: updated.materials || [],
+      photo_before: updated.photo_before || '',
+      photo_after: updated.photo_after || '',
+      notes: updated.notes || ''
+    }
+  });
+  invalidatePerfCaches();
+  return true;
+}
+
+function getUncoveredWaitingTickets(waitingTicketsList) {
+  if (!Array.isArray(waitingTicketsList) || !waitingTicketsList.length) return [];
+  const linkedByTicket = new Map();
+  shoppingItems.forEach(it => {
+    if (!it.ticketId) return;
+    if (!linkedByTicket.has(it.ticketId)) linkedByTicket.set(it.ticketId, new Set());
+    linkedByTicket.get(it.ticketId).add(normalizeMaterialKey(it.name));
+  });
+
+  return waitingTicketsList.filter(t => {
+    const linkedSet = linkedByTicket.get(t.id);
+    if (!linkedSet || !linkedSet.size) return true;
+    const mats = Array.isArray(t.materials) ? t.materials : [];
+    if (!mats.length) return false;
+    // Show ticket card only if it has materials NOT already covered by linked shopping items
+    return mats.some(m => {
+      const clean = String(m || '').replace(/^חסר:\s*/, '').replace(/\s*\(×\d+\)\s*$/, '').trim();
+      return !linkedSet.has(normalizeMaterialKey(clean));
+    });
+  });
 }
 
 function openShoppingModal(defaultTab = 'list') {
@@ -3063,6 +3281,7 @@ function switchShoppingAddMode(mode) {
     sForm.classList.remove('hidden');
     bPanel.classList.add('hidden');
     populateShopSingleGardenOptions();
+    updateShopSingleTicketMatchPreview();
   }
 }
 
@@ -3115,7 +3334,7 @@ function populateShopSingleGardenOptions() {
 
   if (countEl) countEl.textContent = `${list.length} מוסדות`;
 
-  sel.innerHTML = `<option value="">📦 מלאי כללי / רכב (ללא מוסד ספציפי)</option>` +
+  sel.innerHTML = `<option value="">📦 מלאי כללי / חיפוש קריאה בכל הארץ</option>` +
     list.map(g => `<option value="${escapeAttr(g.id)}">🏫 ${escapeHtml(gardenNameWithAddressText(g))} (${escapeHtml(g.region)})</option>`).join('');
 
   if (q && list.length > 0) {
@@ -3123,6 +3342,7 @@ function populateShopSingleGardenOptions() {
   } else if (prevVal && Array.from(sel.options).some(o => o.value === prevVal)) {
     sel.value = prevVal;
   }
+  updateShopSingleTicketMatchPreview();
 }
 
 function populateShopBulkDefaultGardenOptions() {
@@ -3152,10 +3372,73 @@ function populateShopBulkDefaultGardenOptions() {
 function onShopSingleNameTyping() {
   const nameVal = (document.getElementById('shopSingleName')?.value || '').trim();
   const catSel = document.getElementById('shopSingleCategory');
-  if (!nameVal || !catSel) return;
-  const guessed = guessShoppingCategoryFromText(nameVal);
-  if (guessed !== 'כללי') {
-    catSel.value = guessed;
+  if (nameVal && catSel) {
+    const guessed = guessShoppingCategoryFromText(nameVal);
+    if (guessed !== 'כללי') {
+      catSel.value = guessed;
+    }
+  }
+  debounceUi('shopSingleTicketMatch', updateShopSingleTicketMatchPreview, 120);
+}
+
+function updateShopSingleTicketMatchPreview() {
+  const nameVal = (document.getElementById('shopSingleName')?.value || '').trim();
+  const catVal = document.getElementById('shopSingleCategory')?.value || 'כללי';
+  const gId = (document.getElementById('shopSingleGardenSelect')?.value || '').trim();
+  const box = document.getElementById('shopSingleTicketMatchBox');
+  const badge = document.getElementById('shopSingleTicketMatchBadge');
+  const sel = document.getElementById('shopSingleTicketSelect');
+  const hint = document.getElementById('shopSingleTicketMatchHint');
+  if (!sel || !badge || !box) return;
+
+  if (!nameVal && !gId) {
+    box.className = 'bg-white border border-teal-200 rounded-xl p-2.5 space-y-2';
+    badge.className = 'text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
+    badge.textContent = 'הקלד פריט לבדיקה';
+    sel.innerHTML = `<option value="__AUTO__">🔍 זיהוי אוטומטי בעת הוספה</option><option value="__NONE__">🛒 רשימת קניות בלבד (ללא שיוך לקריאה)</option>`;
+    if (hint) hint.textContent = 'המערכת מחפשת קריאה פתוחה מתאימה. אם לא תימצא — תישאל אם לפתוח קריאה חדשה ולנתב אליה את הפריט.';
+    return;
+  }
+
+  const matches = findMatchingOpenTicketsForShoppingItem(nameVal, catVal, gId);
+  const strongMatches = matches.filter(m => m.isStrongMatch);
+
+  if (strongMatches.length > 0) {
+    box.className = 'bg-emerald-50/70 border-2 border-emerald-400 rounded-xl p-2.5 space-y-2';
+    badge.className = 'text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white';
+    badge.textContent = `✨ נמצאו ${strongMatches.length} התאמות פתוחות`;
+
+    sel.innerHTML = matches.map((m, idx) => {
+      const prefix = m.isStrongMatch ? '✨ ' : '📋 ';
+      const instPart = gId ? '' : `[${m.gardenLabel}] `;
+      return `<option value="${escapeAttr(m.ticket.id)}" ${idx === 0 ? 'selected' : ''}>${prefix}${escapeHtml(instPart)}${escapeHtml(m.ticket.title)} (${escapeHtml(m.ticket.id)} • ${escapeHtml(m.reason)})</option>`;
+    }).join('') +
+      `<option value="__NEW_TICKET__">➕ פתח קריאה חדשה ונתב אליה את הפריט</option>` +
+      `<option value="__NONE__">🛒 שמור ברשימת קניות בלבד (ללא קריאה)</option>`;
+
+    if (hint) hint.textContent = `הפריט ישויך אוטומטית לקריאה שנבחרה ויתווסף לחומרים החסרים שלה.`;
+  } else if (matches.length > 0 && gId) {
+    // Open tickets exist at this institution, but none strongly matched the item keywords
+    box.className = 'bg-amber-50/80 border-2 border-amber-300 rounded-xl p-2.5 space-y-2';
+    badge.className = 'text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-200 text-amber-950';
+    badge.textContent = `⚠️ אין התאמה מדויקת (${matches.length} פתוחות במוסד)`;
+
+    sel.innerHTML =
+      `<option value="__PROMPT_NEW__" selected>❓ לא נמצאה התאמה — שאל אותי אם לפתוח קריאה חדשה</option>` +
+      matches.map(m => `<option value="${escapeAttr(m.ticket.id)}">📋 שייך ל: ${escapeHtml(m.ticket.title)} (${escapeHtml(m.ticket.id)})</option>`).join('') +
+      `<option value="__NONE__">🛒 שמור ברשימת קניות בלבד (ללא קריאה)</option>`;
+
+    if (hint) hint.textContent = 'לא נמצאה קריאה פתוחה שמתאימה ישירות לפריט. אפשר לבחור קריאה מהרשימה או ללחוץ הוסף כדי לפתוח קריאה חדשה.';
+  } else {
+    box.className = 'bg-amber-50/90 border-2 border-amber-400 rounded-xl p-2.5 space-y-2';
+    badge.className = 'text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-white';
+    badge.textContent = '⚠️ לא נמצאה קריאה פתוחה';
+
+    sel.innerHTML =
+      `<option value="__PROMPT_NEW__" selected>❓ לא נמצאה קריאה פתוחה — שאל אותי אם לפתוח חדשה</option>` +
+      `<option value="__NONE__">🛒 שמור ברשימת קניות בלבד (ללא קריאה)</option>`;
+
+    if (hint) hint.textContent = 'בלחיצה על "הוסף לרשימת הקניות" תיפתח שאלה מהירה אם לפתוח קריאה חדשה ולנתב אליה את הפריט.';
   }
 }
 
@@ -3166,41 +3449,428 @@ async function submitSingleShoppingItem(e) {
   const catSel = document.getElementById('shopSingleCategory');
   const gSel = document.getElementById('shopSingleGardenSelect');
   const notesInp = document.getElementById('shopSingleNotes');
+  const ticketSel = document.getElementById('shopSingleTicketSelect');
 
   const name = (nameInp ? nameInp.value : '').trim();
   if (!name) return;
 
-  await flushPreviousUndoIfPending();
-  const snap = cloneStateSnapshot(`נוסף לרשימת הקניות: ${name}`);
-
+  const qty = Math.max(1, parseInt(qtyInp ? qtyInp.value : '1', 10) || 1);
+  const category = (catSel ? catSel.value : '') || guessShoppingCategoryFromText(name);
   const gId = (gSel ? gSel.value : '').trim();
   const gObj = gId ? gardensList.find(g => g.id === gId) : null;
+  const notes = (notesInp ? notesInp.value : '').trim();
 
-  const newItem = normalizeShoppingItem({
+  let chosenTicketVal = ticketSel ? ticketSel.value : '__AUTO__';
+  if (chosenTicketVal === '__AUTO__') {
+    const autoMatches = findMatchingOpenTicketsForShoppingItem(name, category, gId);
+    const topStrong = autoMatches.find(m => m.isStrongMatch);
+    chosenTicketVal = topStrong ? topStrong.ticket.id : '__PROMPT_NEW__';
+  }
+
+  const draftItem = normalizeShoppingItem({
     id: makeId('shp'),
     name,
-    qty: Math.max(1, parseInt(qtyInp ? qtyInp.value : '1', 10) || 1),
-    category: (catSel ? catSel.value : '') || guessShoppingCategoryFromText(name),
+    qty,
+    category,
     gardenId: gObj ? gObj.id : '',
     gardenLabel: gObj ? gardenDisplayTitle(gObj) : '',
     town: gObj ? gObj.town : '',
     region: gObj ? gObj.region : '',
-    notes: (notesInp ? notesInp.value : '').trim(),
+    ticketId: '',
+    ticketTitle: '',
+    notes,
     status: 'to_buy',
     created_at: new Date().toISOString()
   });
 
-  shoppingItems.unshift(newItem);
+  // Case 1: No matching open ticket found (or user chose to open a new one) -> Ask the user!
+  if (chosenTicketVal === '__PROMPT_NEW__' || chosenTicketVal === '__NEW_TICKET__') {
+    openShopNoTicketPromptSingle(draftItem);
+    return;
+  }
+
+  // Case 2: Matched / Selected an existing open ticket -> Link & sync immediately!
+  await flushPreviousUndoIfPending();
+  const snap = cloneStateSnapshot(`נוסף לרשימת הקניות: ${name}`);
+
+  if (chosenTicketVal && chosenTicketVal !== '__NONE__') {
+    const linkedTicket = tickets.find(x => String(x.id) === String(chosenTicketVal));
+    if (linkedTicket) {
+      const ctx = resolveTicketContext(linkedTicket);
+      draftItem.ticketId = linkedTicket.id;
+      draftItem.ticketTitle = linkedTicket.title;
+      if (!draftItem.gardenId && ctx.garden) {
+        draftItem.gardenId = ctx.garden.id;
+        draftItem.gardenLabel = gardenDisplayTitle(ctx.garden);
+        draftItem.town = ctx.garden.town || '';
+        draftItem.region = ctx.garden.region || '';
+      } else if (!draftItem.gardenLabel) {
+        draftItem.gardenLabel = ctx.displayName || '';
+        draftItem.town = ctx.town || '';
+        draftItem.region = ctx.region || '';
+      }
+      upsertTicketMaterialInPlace(linkedTicket, draftItem, false);
+    }
+  }
+
+  shoppingItems.unshift(draftItem);
 
   if (nameInp) nameInp.value = '';
   if (qtyInp) qtyInp.value = '1';
   if (notesInp) notesInp.value = '';
 
   switchShoppingTab('list');
-  await persistShoppingItemsState(snap, `נוסף לקניות: ${newItem.name}${gObj ? ' ← ' + gardenDisplayTitle(gObj) : ''}`);
+  const labelSuffix = draftItem.ticketId
+    ? ` 🔗 שויך לקריאה ${draftItem.ticketId}`
+    : (draftItem.gardenLabel ? ` ← ${draftItem.gardenLabel}` : '');
+  await persistShoppingItemsState(snap, `נוסף לקניות: ${draftItem.name}${labelSuffix}`);
 }
 
-// ==================== BULK SHOPPING LIST PARSER & SMART INSTITUTION ROUTING ====================
+// ==================== PROMPT MODAL: OPEN NEW TICKET WHEN NO MATCHING OPEN TICKET FOUND ====================
+function openShopNoTicketPromptSingle(draftItem, existingItemId = null) {
+  pendingNoTicketPromptState = {
+    mode: existingItemId ? 'existing' : 'single',
+    item: draftItem,
+    existingItemId: existingItemId || null
+  };
+
+  document.getElementById('sntpSingleBody')?.classList.remove('hidden');
+  document.getElementById('sntpBulkBody')?.classList.add('hidden');
+
+  const hdrTitle = document.getElementById('sntpHeaderTitle');
+  const hdrSub = document.getElementById('sntpHeaderSub');
+  const summaryEl = document.getElementById('sntpSingleItemSummary');
+  const titleInp = document.getElementById('sntpTicketTitle');
+  const catSel = document.getElementById('sntpTicketCategory');
+  const prioSel = document.getElementById('sntpTicketPriority');
+  const gSearch = document.getElementById('sntpGardenSearch');
+  const openBtn = document.getElementById('sntpOpenNewTicketBtn');
+  const keepBtn = document.getElementById('sntpShoppingOnlyBtn');
+
+  if (hdrTitle) hdrTitle.textContent = existingItemId ? 'פתיחת קריאה חדשה לפריט קנייה' : 'לא נמצאה קריאה פתוחה מתאימה';
+  if (hdrSub) hdrSub.textContent = 'האם לפתוח קריאה חדשה ולנתב אליה את הפריט?';
+
+  const qtyText = draftItem.qty > 1 ? ` (×${draftItem.qty})` : '';
+  if (summaryEl) summaryEl.textContent = `${getCategoryIcon(draftItem.category)} ${draftItem.name}${qtyText}${draftItem.notes ? ' — ' + draftItem.notes : ''}`;
+  if (titleInp) titleInp.value = `נדרש חלק / התקנה: ${draftItem.name}${qtyText}`;
+  if (catSel) catSel.value = draftItem.category || 'כללי';
+  if (prioSel) prioSel.value = 'רגילה';
+  if (gSearch) gSearch.value = '';
+
+  if (openBtn) openBtn.textContent = '✅ כן, פתח קריאה חדשה ונתב אליה';
+  if (keepBtn) keepBtn.textContent = existingItemId ? 'ביטול' : '🛒 לא, שמור לקניות בלבד';
+
+  populateSntpGardenOptions(draftItem.gardenId || '');
+  document.getElementById('shopNoTicketPromptModal')?.classList.remove('hidden');
+}
+
+function populateSntpGardenOptions(preferredGardenId = null) {
+  const sel = document.getElementById('sntpGardenSelect');
+  if (!sel) return;
+  const q = (document.getElementById('sntpGardenSearch')?.value || '').trim();
+  const prevVal = preferredGardenId !== null ? preferredGardenId : sel.value;
+
+  let list = gardensList.slice();
+  if (q) {
+    list = list.filter(g => matchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)} ${g.town || ''} ${g.region || ''} ${g.address || ''}`, q));
+  }
+  list.sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
+
+  sel.innerHTML = `<option value="">⚠️ בחר מוסד לפתיחת הקריאה...</option>` +
+    list.map(g => `<option value="${escapeAttr(g.id)}">🏫 ${escapeHtml(gardenNameWithAddressText(g))} (${escapeHtml(g.region)})</option>`).join('');
+
+  if (q && list.length > 0) {
+    sel.value = list[0].id;
+  } else if (prevVal && Array.from(sel.options).some(o => o.value === prevVal)) {
+    sel.value = prevVal;
+  }
+  renderSntpOtherOpenTicketsForGarden();
+}
+
+function renderSntpOtherOpenTicketsForGarden() {
+  const box = document.getElementById('sntpOtherTicketsBox');
+  const listEl = document.getElementById('sntpOtherTicketsList');
+  const gId = (document.getElementById('sntpGardenSelect')?.value || '').trim();
+  if (!box || !listEl) return;
+
+  if (!gId) {
+    box.classList.add('hidden');
+    return;
+  }
+  const targetG = gardensList.find(g => g.id === gId);
+  const openAtGarden = targetG ? getActiveTicketsForGardenObj(targetG) : [];
+  if (!openAtGarden.length) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  listEl.innerHTML = openAtGarden.slice(0, 5).map(t => `
+    <button type="button" onclick="linkPromptItemToExistingTicket('${escapeAttr(t.id)}')" class="w-full text-right bg-white hover:bg-teal-100/70 border border-teal-200 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 transition">
+      <div class="min-w-0">
+        <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(t.title)}</div>
+        <div class="text-[10px] text-slate-500 font-bold">${escapeHtml(t.id)} • ${escapeHtml(t.category || 'כללי')} • ${escapeHtml(t.status)}</div>
+      </div>
+      <span class="shrink-0 bg-teal-700 text-white text-[10px] font-extrabold px-2 py-1 rounded-lg">🔗 שייך לכאן</span>
+    </button>
+  `).join('');
+  box.classList.remove('hidden');
+}
+
+async function linkPromptItemToExistingTicket(ticketId) {
+  if (!pendingNoTicketPromptState || !pendingNoTicketPromptState.item) return;
+  const linkedTicket = tickets.find(x => String(x.id) === String(ticketId));
+  if (!linkedTicket) return;
+
+  const state = pendingNoTicketPromptState;
+  closeShopNoTicketPromptModal();
+
+  await flushPreviousUndoIfPending();
+  const ctx = resolveTicketContext(linkedTicket);
+  const item = { ...state.item };
+  item.ticketId = linkedTicket.id;
+  item.ticketTitle = linkedTicket.title;
+  if (ctx.garden) {
+    item.gardenId = ctx.garden.id;
+    item.gardenLabel = gardenDisplayTitle(ctx.garden);
+    item.town = ctx.garden.town || '';
+    item.region = ctx.garden.region || '';
+  }
+
+  const snap = cloneStateSnapshot(`שויך "${item.name}" לקריאה ${linkedTicket.id}`);
+  upsertTicketMaterialInPlace(linkedTicket, item, false);
+
+  if (state.mode === 'existing' && state.existingItemId) {
+    const idx = shoppingItems.findIndex(x => x.id === state.existingItemId);
+    if (idx >= 0) shoppingItems[idx] = item;
+  } else {
+    shoppingItems.unshift(item);
+    const nameInp = document.getElementById('shopSingleName');
+    const qtyInp = document.getElementById('shopSingleQty');
+    const notesInp = document.getElementById('shopSingleNotes');
+    if (nameInp) nameInp.value = '';
+    if (qtyInp) qtyInp.value = '1';
+    if (notesInp) notesInp.value = '';
+    switchShoppingTab('list');
+  }
+
+  await persistShoppingItemsState(snap, `🔗 שויך "${item.name}" לקריאה ${linkedTicket.id}`);
+}
+
+function openShopNoTicketPromptBulk(unmatchedDrafts, alreadyLinkedDrafts) {
+  pendingNoTicketPromptState = {
+    mode: 'bulk',
+    bulkUnmatched: unmatchedDrafts.map(d => ({
+      ...d,
+      createTicket: Boolean(d.gardenId),
+      newTicketTitle: `נדרש חלק / התקנה: ${d.name}${d.qty > 1 ? ' (×' + d.qty + ')' : ''}`
+    })),
+    bulkLinked: alreadyLinkedDrafts
+  };
+
+  document.getElementById('sntpSingleBody')?.classList.add('hidden');
+  document.getElementById('sntpBulkBody')?.classList.remove('hidden');
+
+  const hdrTitle = document.getElementById('sntpHeaderTitle');
+  const hdrSub = document.getElementById('sntpHeaderSub');
+  const bulkIntro = document.getElementById('sntpBulkIntro');
+  const openBtn = document.getElementById('sntpOpenNewTicketBtn');
+  const keepBtn = document.getElementById('sntpShoppingOnlyBtn');
+
+  if (hdrTitle) hdrTitle.textContent = `לא נמצאה קריאה פתוחה ל-${unmatchedDrafts.length} פריטים`;
+  if (hdrSub) hdrSub.textContent = alreadyLinkedDrafts.length > 0
+    ? `(${alreadyLinkedDrafts.length} פריטים אחרים שויכו אוטומטית לקריאות פתוחות)`
+    : 'האם לפתוח עבורם קריאות חדשות ולנתב אליהן את הפריטים?';
+  if (bulkIntro) bulkIntro.textContent = `ל-${unmatchedDrafts.length} פריטים מהרשימה לא נמצאה קריאה פתוחה מתאימה:`;
+  if (openBtn) openBtn.textContent = '✅ פתח קריאות למסומנים ושמור הכל';
+  if (keepBtn) keepBtn.textContent = '🛒 שמור את כולם לקניות בלבד';
+
+  renderSntpBulkItemsList();
+  document.getElementById('shopNoTicketPromptModal')?.classList.remove('hidden');
+}
+
+function renderSntpBulkItemsList() {
+  const container = document.getElementById('sntpBulkItemsList');
+  if (!container || !pendingNoTicketPromptState || pendingNoTicketPromptState.mode !== 'bulk') return;
+  const sortedGardens = gardensList.slice().sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
+
+  container.innerHTML = pendingNoTicketPromptState.bulkUnmatched.map((it, idx) => `
+    <div class="p-2.5 rounded-xl border ${it.createTicket ? 'bg-teal-50/60 border-teal-400' : 'bg-slate-50 border-slate-200'} space-y-1.5">
+      <div class="flex items-center gap-2">
+        <input type="checkbox" ${it.createTicket ? 'checked' : ''} onchange="updateSntpBulkRow(${idx}, 'createTicket', this.checked)" class="w-4 h-4 accent-teal-700 shrink-0 cursor-pointer" />
+        <span class="text-xs font-extrabold text-slate-900 flex-1">${getCategoryIcon(it.category)} ${escapeHtml(it.name)}${it.qty > 1 ? ' (×' + it.qty + ')' : ''}</span>
+        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${it.createTicket ? 'bg-teal-700 text-white' : 'bg-slate-200 text-slate-600'}">${it.createTicket ? '➕ יפתח קריאה' : '🛒 קניות בלבד'}</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        <select onchange="updateSntpBulkRow(${idx}, 'gardenId', this.value)" class="${it.gardenId ? 'bg-white border-teal-300' : 'bg-amber-50 border-amber-400'} border rounded-lg px-2 py-1 text-[11px] font-extrabold text-slate-900 outline-none">
+          <option value="" ${!it.gardenId ? 'selected' : ''}>⚠️ בחר מוסד...</option>
+          ${sortedGardens.map(g => `<option value="${escapeAttr(g.id)}" ${it.gardenId === g.id ? 'selected' : ''}>🏫 ${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('')}
+        </select>
+        <input value="${escapeAttr(it.newTicketTitle)}" onchange="updateSntpBulkRow(${idx}, 'newTicketTitle', this.value)" placeholder="כותרת קריאה..." class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800 outline-none" />
+      </div>
+    </div>
+  `).join('');
+}
+
+function updateSntpBulkRow(idx, field, value) {
+  if (!pendingNoTicketPromptState || pendingNoTicketPromptState.mode !== 'bulk') return;
+  const row = pendingNoTicketPromptState.bulkUnmatched[idx];
+  if (!row) return;
+  row[field] = value;
+  if (field === 'gardenId' && value) {
+    const g = gardensList.find(x => x.id === value);
+    row.gardenLabel = g ? gardenDisplayTitle(g) : '';
+    row.createTicket = true;
+  }
+  renderSntpBulkItemsList();
+}
+
+function closeShopNoTicketPromptModal() {
+  document.getElementById('shopNoTicketPromptModal')?.classList.add('hidden');
+  pendingNoTicketPromptState = null;
+}
+
+function createNewTicketRecordForShoppingItem(item, gardenObj, customTitle = '', customCategory = '', customPriority = 'רגילה') {
+  const qtySuffix = item.qty > 1 ? ` (×${item.qty})` : '';
+  const finalCat = customCategory || item.category || 'כללי';
+  const finalTitle = (customTitle || '').trim() || `נדרש חלק / התקנה: ${item.name}${qtySuffix}`;
+  const matLabel = formatMaterialLabelForTicket(item);
+
+  const newTicket = {
+    id: generateUniqueTicketId(),
+    town: gardenObj.town || 'כללי',
+    kindergarten: gardenTicketKey(gardenObj),
+    category: finalCat,
+    title: finalTitle,
+    description: item.notes ? `נפתח מרשימת קניות • ${item.notes}` : 'נפתח אוטומטית מרשימת הקניות',
+    priority: customPriority || 'רגילה',
+    status: item.status === 'bought' ? 'בטיפול' : 'ממתין לחלק',
+    assigned_to: getRegionalAssignee(gardenObj.region),
+    materials: matLabel ? [matLabel] : [],
+    photo_before: '',
+    photo_after: '',
+    notes: '',
+    created_at: new Date().toISOString()
+  };
+
+  tickets.unshift(newTicket);
+  invalidatePerfCaches();
+  enqueueOfflineOp({
+    type: 'upsert_ticket',
+    key: newTicket.id,
+    payload: {
+      id: newTicket.id,
+      town: newTicket.town,
+      kindergarten: newTicket.kindergarten,
+      category: newTicket.category,
+      title: newTicket.title,
+      description: newTicket.description,
+      priority: newTicket.priority,
+      status: newTicket.status,
+      assigned_to: newTicket.assigned_to,
+      materials: newTicket.materials,
+      photo_before: '',
+      photo_after: '',
+      notes: ''
+    }
+  });
+  return newTicket;
+}
+
+async function confirmShopNoTicketOpenNew() {
+  if (!pendingNoTicketPromptState) return;
+  const state = pendingNoTicketPromptState;
+
+  if (state.mode === 'single' || state.mode === 'existing') {
+    const gId = (document.getElementById('sntpGardenSelect')?.value || '').trim();
+    const gObj = gId ? gardensList.find(g => g.id === gId) : null;
+    if (!gObj) {
+      alert('נא לבחור מוסד שאליו תיפתח הקריאה החדשה.');
+      document.getElementById('sntpGardenSelect')?.focus();
+      return;
+    }
+
+    const customTitle = (document.getElementById('sntpTicketTitle')?.value || '').trim();
+    const customCat = document.getElementById('sntpTicketCategory')?.value || state.item.category || 'כללי';
+    const customPrio = document.getElementById('sntpTicketPriority')?.value || 'רגילה';
+
+    closeShopNoTicketPromptModal();
+    await flushPreviousUndoIfPending();
+
+    const snap = cloneStateSnapshot(`נפתחה קריאה חדשה ל-${gardenDisplayTitle(gObj)} ושויך פריט: ${state.item.name}`);
+    const item = {
+      ...state.item,
+      category: customCat,
+      gardenId: gObj.id,
+      gardenLabel: gardenDisplayTitle(gObj),
+      town: gObj.town || '',
+      region: gObj.region || ''
+    };
+
+    const newTicket = createNewTicketRecordForShoppingItem(item, gObj, customTitle, customCat, customPrio);
+    item.ticketId = newTicket.id;
+    item.ticketTitle = newTicket.title;
+
+    if (state.mode === 'existing' && state.existingItemId) {
+      const idx = shoppingItems.findIndex(x => x.id === state.existingItemId);
+      if (idx >= 0) shoppingItems[idx] = item;
+    } else {
+      shoppingItems.unshift(item);
+      const nameInp = document.getElementById('shopSingleName');
+      const qtyInp = document.getElementById('shopSingleQty');
+      const notesInp = document.getElementById('shopSingleNotes');
+      if (nameInp) nameInp.value = '';
+      if (qtyInp) qtyInp.value = '1';
+      if (notesInp) notesInp.value = '';
+      switchShoppingTab('list');
+    }
+
+    if (newTicket.priority === 'דחופה') {
+      dispatchUrgentTicketAlert(newTicket);
+    }
+    await persistShoppingItemsState(snap, `✅ נפתחה קריאה ${newTicket.id} ב${gardenDisplayTitle(gObj)} ונותב אליה: ${item.name}`);
+    return;
+  }
+
+  // Bulk mode
+  const rowsToCreate = state.bulkUnmatched.filter(r => r.createTicket);
+  if (rowsToCreate.some(r => !r.gardenId)) {
+    alert('יש פריטים מסומנים לפתיחת קריאה שעדיין לא נבחר להם מוסד. נא לבחור מוסד או לבטל סימון.');
+    return;
+  }
+
+  closeShopNoTicketPromptModal();
+  await finalizeBulkShoppingCommit(state.bulkLinked, state.bulkUnmatched, true);
+}
+
+async function confirmShopNoTicketKeepShoppingOnly() {
+  if (!pendingNoTicketPromptState) return;
+  const state = pendingNoTicketPromptState;
+  closeShopNoTicketPromptModal();
+
+  if (state.mode === 'existing') {
+    return;
+  }
+
+  if (state.mode === 'single') {
+    await flushPreviousUndoIfPending();
+    const snap = cloneStateSnapshot(`נוסף לרשימת הקניות: ${state.item.name}`);
+    shoppingItems.unshift(state.item);
+    const nameInp = document.getElementById('shopSingleName');
+    const qtyInp = document.getElementById('shopSingleQty');
+    const notesInp = document.getElementById('shopSingleNotes');
+    if (nameInp) nameInp.value = '';
+    if (qtyInp) qtyInp.value = '1';
+    if (notesInp) notesInp.value = '';
+    switchShoppingTab('list');
+    await persistShoppingItemsState(snap, `🛒 נוסף לקניות: ${state.item.name}`);
+    return;
+  }
+
+  // Bulk mode -> keep all unmatched items as shopping-only, still link the already-linked ones!
+  await finalizeBulkShoppingCommit(state.bulkLinked, state.bulkUnmatched, false);
+}
+
+// ==================== BULK SHOPPING LIST PARSER & SMART INSTITUTION + TICKET ROUTING ====================
 function matchInstitutionInShoppingLine(lineText) {
   const clean = String(lineText || '').trim();
   if (!clean) return null;
@@ -3245,10 +3915,8 @@ function matchInstitutionInShoppingLine(lineText) {
 
 function extractQtyAndCleanShoppingName(rawItemText, matchedGarden) {
   let s = String(rawItemText || '').trim();
-  // Strip bullet / numbering prefixes like "1." or "-" or "•"
   s = s.replace(/^(?:\d{1,2}[.)]\s+|[•●▪\-*]+\s+)/, '').trim();
 
-  // Strip matched garden & town mentions from item name
   if (matchedGarden) {
     const disp = gardenDisplayTitle(matchedGarden);
     const bare = disp.replace(/^(גן|גני|מעון)\s+/, '').trim();
@@ -3263,7 +3931,6 @@ function extractQtyAndCleanShoppingName(rawItemText, matchedGarden) {
   s = s.replace(/^[\s:\-–—,|]+|[\s:\-–—,|]+$/g, '').trim();
 
   let qty = 1;
-  // Leading quantity: "2 ברז ניל" or "3x ברז ניל" or "4 יח' ברז ניל"
   const leadQty = s.match(/^(\d{1,3})\s*(?:x|×|יח['"׳]?|יחידות|חתיכות|מטר)?\s+(.+)$/i);
   if (leadQty) {
     const num = parseInt(leadQty[1], 10);
@@ -3272,7 +3939,6 @@ function extractQtyAndCleanShoppingName(rawItemText, matchedGarden) {
       s = leadQty[2].trim();
     }
   } else {
-    // Trailing quantity: "ברז ניל x3" or "ברז ניל (2)" or "ברז ניל - 4 יח"
     const trailQty = s.match(/^(.+?)\s*(?:[x×]\s*(\d{1,3})|\((\d{1,3})\)|[-–]\s*(\d{1,3})\s*(?:יח['"׳]?|יחידות)?)$/i);
     if (trailQty) {
       const num = parseInt(trailQty[2] || trailQty[3] || trailQty[4], 10);
@@ -3300,8 +3966,6 @@ function parseBulkShoppingListText(rawText) {
     if (!cleanedLine) return;
 
     const lineGarden = matchInstitutionInShoppingLine(cleanedLine);
-
-    // Check if this line is ONLY an institution header (e.g. "גן שקד אריאל:" or "לגן רימון")
     if (lineGarden) {
       const strippedCheck = extractQtyAndCleanShoppingName(cleanedLine, lineGarden);
       if (!strippedCheck.name || strippedCheck.name.length < 2) {
@@ -3314,14 +3978,26 @@ function parseBulkShoppingListText(rawText) {
     const { name, qty } = extractQtyAndCleanShoppingName(cleanedLine, lineGarden);
     if (!name || name.length < 2) return;
 
+    const category = guessShoppingCategoryFromText(name);
+    const gId = assignedGarden ? assignedGarden.id : '';
+    const matches = findMatchingOpenTicketsForShoppingItem(name, category, gId);
+    const topStrong = matches.find(m => m.isStrongMatch);
+
+    let finalGarden = assignedGarden;
+    if (!finalGarden && topStrong && topStrong.gardenObj) {
+      finalGarden = topStrong.gardenObj;
+    }
+
     results.push({
       id: makeId('sbd' + idx),
       selected: true,
       name,
       qty,
-      category: guessShoppingCategoryFromText(name),
-      gardenId: assignedGarden ? assignedGarden.id : '',
-      gardenLabel: assignedGarden ? gardenDisplayTitle(assignedGarden) : ''
+      category,
+      gardenId: finalGarden ? finalGarden.id : '',
+      gardenLabel: finalGarden ? gardenDisplayTitle(finalGarden) : '',
+      ticketId: topStrong ? topStrong.ticket.id : '__PROMPT_NEW__',
+      matchedTicketReason: topStrong ? topStrong.reason : ''
     });
   });
 
@@ -3349,12 +4025,12 @@ function renderBulkShoppingPreview() {
   if (!listEl) return;
 
   const selected = parsedBulkShoppingDrafts.filter(x => x.selected);
-  const unroutedCount = selected.filter(x => !x.gardenId).length;
+  const unmatchedCount = selected.filter(x => !x.ticketId || x.ticketId === '__PROMPT_NEW__').length;
 
   if (countEl) countEl.textContent = String(parsedBulkShoppingDrafts.length);
   if (unroutedBadge) {
-    if (unroutedCount > 0) {
-      unroutedBadge.textContent = `📦 ${unroutedCount} ללא מוסד (מלאי כללי)`;
+    if (unmatchedCount > 0) {
+      unroutedBadge.textContent = `⚠️ ${unmatchedCount} ללא קריאה פתוחה (ישאל לפתוח)`;
       unroutedBadge.classList.remove('hidden');
     } else {
       unroutedBadge.classList.add('hidden');
@@ -3379,24 +4055,37 @@ function renderBulkShoppingPreview() {
     return;
   }
 
-  listEl.innerHTML = parsedBulkShoppingDrafts.map((it, idx) => `
-    <div class="p-2.5 rounded-xl border ${it.selected ? 'bg-white border-purple-300 shadow-2xs' : 'bg-slate-50 border-slate-200 opacity-60'} space-y-2">
-      <div class="flex items-center gap-2">
-        <input type="checkbox" ${it.selected ? 'checked' : ''} onchange="updateBulkShoppingDraft(${idx}, 'selected', this.checked)" class="w-4 h-4 accent-purple-700 shrink-0 cursor-pointer" />
-        <input value="${escapeAttr(it.name)}" onchange="updateBulkShoppingDraft(${idx}, 'name', this.value)" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 focus:border-purple-600 rounded-lg px-2 py-1 text-xs font-extrabold text-slate-900 outline-none" />
-        <input type="number" min="1" max="999" value="${it.qty}" onchange="updateBulkShoppingDraft(${idx}, 'qty', this.value)" title="כמות" class="w-14 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-extrabold text-center text-slate-900 outline-none" />
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-1.5">
-        <select onchange="updateBulkShoppingDraft(${idx}, 'gardenId', this.value)" class="${it.gardenId ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'} border rounded-lg px-2 py-1 text-[11px] font-extrabold outline-none">
-          <option value="" ${!it.gardenId ? 'selected' : ''}>📦 מלאי כללי / לניתוב בהמשך</option>
-          ${sortedGardens.map(g => `<option value="${escapeAttr(g.id)}" ${it.gardenId === g.id ? 'selected' : ''}>🏫 ${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('')}
+  listEl.innerHTML = parsedBulkShoppingDrafts.map((it, idx) => {
+    const candMatches = findMatchingOpenTicketsForShoppingItem(it.name, it.category, it.gardenId);
+    const hasLinkedTicket = it.ticketId && it.ticketId !== '__PROMPT_NEW__' && it.ticketId !== '__NONE__';
+    const ticketSelCls = hasLinkedTicket
+      ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+      : (it.ticketId === '__NONE__' ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-amber-50 border-amber-400 text-amber-950');
+
+    return `
+      <div class="p-2.5 rounded-xl border ${it.selected ? 'bg-white border-purple-300 shadow-2xs' : 'bg-slate-50 border-slate-200 opacity-60'} space-y-2">
+        <div class="flex items-center gap-2">
+          <input type="checkbox" ${it.selected ? 'checked' : ''} onchange="updateBulkShoppingDraft(${idx}, 'selected', this.checked)" class="w-4 h-4 accent-purple-700 shrink-0 cursor-pointer" />
+          <input value="${escapeAttr(it.name)}" onchange="updateBulkShoppingDraft(${idx}, 'name', this.value)" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 focus:border-purple-600 rounded-lg px-2 py-1 text-xs font-extrabold text-slate-900 outline-none" />
+          <input type="number" min="1" max="999" value="${it.qty}" onchange="updateBulkShoppingDraft(${idx}, 'qty', this.value)" title="כמות" class="w-14 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-extrabold text-center text-slate-900 outline-none" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-[1fr_125px] gap-1.5">
+          <select onchange="updateBulkShoppingDraft(${idx}, 'gardenId', this.value)" class="${it.gardenId ? 'bg-teal-50 border-teal-300 text-teal-950' : 'bg-slate-50 border-slate-300 text-slate-700'} border rounded-lg px-2 py-1 text-[11px] font-extrabold outline-none">
+            <option value="" ${!it.gardenId ? 'selected' : ''}>📦 מלאי כללי / ללא מוסד</option>
+            ${sortedGardens.map(g => `<option value="${escapeAttr(g.id)}" ${it.gardenId === g.id ? 'selected' : ''}>🏫 ${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('')}
+          </select>
+          <select onchange="updateBulkShoppingDraft(${idx}, 'category', this.value)" class="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800 outline-none">
+            ${categories.map(c => `<option value="${escapeAttr(c)}" ${it.category === c ? 'selected' : ''}>${getCategoryIcon(c)} ${escapeHtml(c)}</option>`).join('')}
+          </select>
+        </div>
+        <select onchange="updateBulkShoppingDraft(${idx}, 'ticketId', this.value)" class="w-full ${ticketSelCls} border rounded-lg px-2 py-1 text-[11px] font-extrabold outline-none">
+          <option value="__PROMPT_NEW__" ${it.ticketId === '__PROMPT_NEW__' ? 'selected' : ''}>⚠️ לא נמצאה קריאה פתוחה — שאל אותי אם לפתוח חדשה</option>
+          ${candMatches.map(m => `<option value="${escapeAttr(m.ticket.id)}" ${it.ticketId === m.ticket.id ? 'selected' : ''}>🔗 שייך לקריאה: ${escapeHtml(m.ticket.title)} (${escapeHtml(m.ticket.id)})</option>`).join('')}
+          <option value="__NONE__" ${it.ticketId === '__NONE__' ? 'selected' : ''}>🛒 רשימת קניות בלבד (ללא קריאה)</option>
         </select>
-        <select onchange="updateBulkShoppingDraft(${idx}, 'category', this.value)" class="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800 outline-none">
-          ${categories.map(c => `<option value="${escapeAttr(c)}" ${it.category === c ? 'selected' : ''}>${getCategoryIcon(c)} ${escapeHtml(c)}</option>`).join('')}
-        </select>
       </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function updateBulkShoppingDraft(idx, field, value) {
@@ -3408,6 +4097,15 @@ function updateBulkShoppingDraft(idx, field, value) {
     item.gardenId = String(value || '');
     const g = item.gardenId ? gardensList.find(x => x.id === item.gardenId) : null;
     item.gardenLabel = g ? gardenDisplayTitle(g) : '';
+    // Re-match open ticket for new institution
+    const matches = findMatchingOpenTicketsForShoppingItem(item.name, item.category, item.gardenId);
+    const topStrong = matches.find(m => m.isStrongMatch);
+    item.ticketId = topStrong ? topStrong.ticket.id : '__PROMPT_NEW__';
+  } else if (field === 'name' || field === 'category') {
+    item[field] = value;
+    const matches = findMatchingOpenTicketsForShoppingItem(item.name, item.category, item.gardenId);
+    const topStrong = matches.find(m => m.isStrongMatch);
+    item.ticketId = topStrong ? topStrong.ticket.id : '__PROMPT_NEW__';
   } else {
     item[field] = value;
   }
@@ -3440,14 +4138,31 @@ async function commitBulkShoppingItems() {
   const toAdd = parsedBulkShoppingDrafts.filter(x => x.selected && x.name && x.name.trim());
   if (!toAdd.length) return;
 
+  const unmatchedForPrompt = toAdd.filter(d => !d.ticketId || d.ticketId === '__PROMPT_NEW__');
+  const alreadyHandled = toAdd.filter(d => d.ticketId && d.ticketId !== '__PROMPT_NEW__');
+
+  if (unmatchedForPrompt.length > 0) {
+    openShopNoTicketPromptBulk(unmatchedForPrompt, alreadyHandled);
+    return;
+  }
+
+  await finalizeBulkShoppingCommit(alreadyHandled, [], false);
+}
+
+async function finalizeBulkShoppingCommit(handledDrafts, unmatchedDrafts, openNewTicketsForChecked = false) {
   await flushPreviousUndoIfPending();
-  const snap = cloneStateSnapshot(`נוספו ${toAdd.length} פריטים לרשימת הקניות`);
+  const totalCount = handledDrafts.length + unmatchedDrafts.length;
+  const snap = cloneStateSnapshot(`נוספו ${totalCount} פריטים לרשימת הקניות`);
 
   const nowIso = new Date().toISOString();
-  const created = toAdd.map((d, i) => {
+  const createdItems = [];
+  let openedTicketsCount = 0;
+  let linkedTicketsCount = 0;
+
+  const processDraft = (d, idx, shouldCreateNewTicket) => {
     const g = d.gardenId ? gardensList.find(x => x.id === d.gardenId) : null;
-    return normalizeShoppingItem({
-      id: makeId('shp' + i),
+    const item = normalizeShoppingItem({
+      id: makeId('shp' + idx),
       name: d.name.trim(),
       qty: d.qty,
       category: d.category || 'כללי',
@@ -3455,19 +4170,52 @@ async function commitBulkShoppingItems() {
       gardenLabel: g ? gardenDisplayTitle(g) : '',
       town: g ? g.town : '',
       region: g ? g.region : '',
+      ticketId: '',
+      ticketTitle: '',
       notes: '',
       status: 'to_buy',
       created_at: nowIso
     });
-  });
 
-  shoppingItems = [...created, ...shoppingItems];
+    if (shouldCreateNewTicket && g) {
+      const newTk = createNewTicketRecordForShoppingItem(item, g, d.newTicketTitle || '', item.category, 'רגילה');
+      item.ticketId = newTk.id;
+      item.ticketTitle = newTk.title;
+      openedTicketsCount++;
+    } else if (d.ticketId && d.ticketId !== '__NONE__' && d.ticketId !== '__PROMPT_NEW__') {
+      const existingTk = tickets.find(x => String(x.id) === String(d.ticketId));
+      if (existingTk) {
+        const ctx = resolveTicketContext(existingTk);
+        item.ticketId = existingTk.id;
+        item.ticketTitle = existingTk.title;
+        if (!item.gardenId && ctx.garden) {
+          item.gardenId = ctx.garden.id;
+          item.gardenLabel = gardenDisplayTitle(ctx.garden);
+          item.town = ctx.garden.town || '';
+          item.region = ctx.garden.region || '';
+        }
+        upsertTicketMaterialInPlace(existingTk, item, false);
+        linkedTicketsCount++;
+      }
+    }
+
+    createdItems.push(item);
+  };
+
+  handledDrafts.forEach((d, i) => processDraft(d, i, false));
+  unmatchedDrafts.forEach((d, i) => processDraft(d, handledDrafts.length + i, Boolean(openNewTicketsForChecked && d.createTicket)));
+
+  shoppingItems = [...createdItems, ...shoppingItems];
   clearBulkShoppingInput();
   switchShoppingTab('list');
-  await persistShoppingItemsState(snap, `נוספו ${created.length} פריטים לרשימת הקניות`);
+
+  const summaryParts = [`נוספו ${createdItems.length} פריטים`];
+  if (linkedTicketsCount > 0) summaryParts.push(`${linkedTicketsCount} שויכו לקריאות`);
+  if (openedTicketsCount > 0) summaryParts.push(`נפתחו ${openedTicketsCount} קריאות חדשות`);
+  await persistShoppingItemsState(snap, summaryParts.join(' • '));
 }
 
-// ==================== SHOPPING ITEM ACTIONS (TOGGLE BOUGHT, DELIVER, DELETE, CONVERT TO TICKET, ROUTE) ====================
+// ==================== SHOPPING ITEM ACTIONS (TOGGLE BOUGHT, DELIVER, DELETE, LINK TO TICKET, ROUTE) ====================
 async function toggleShoppingItemBought(itemId) {
   const idx = shoppingItems.findIndex(x => x.id === itemId);
   if (idx < 0) return;
@@ -3475,7 +4223,14 @@ async function toggleShoppingItemBought(itemId) {
   const item = shoppingItems[idx];
   const nextStatus = item.status === 'bought' ? 'to_buy' : 'bought';
   const snap = cloneStateSnapshot(nextStatus === 'bought' ? `סומן כנקנה: ${item.name}` : `הוחזר לקנייה: ${item.name}`);
-  shoppingItems[idx] = { ...item, status: nextStatus };
+  const updatedItem = { ...item, status: nextStatus };
+  shoppingItems[idx] = updatedItem;
+
+  const linkedTicket = resolveShoppingItemTicket(updatedItem);
+  if (linkedTicket) {
+    upsertTicketMaterialInPlace(linkedTicket, updatedItem, false);
+  }
+
   await persistShoppingItemsState(snap, nextStatus === 'bought' ? `✅ נקנה: ${item.name}` : `🛒 הוחזר לקנייה: ${item.name}`);
 }
 
@@ -3486,6 +4241,12 @@ async function markShoppingItemDelivered(itemId) {
   const res = resolveShoppingItemGarden(item);
   const label = `נמסר/הושלם: ${item.name}${res.isRouted ? ' (' + res.displayName + ')' : ''}`;
   const snap = cloneStateSnapshot(label);
+
+  const linkedTicket = resolveShoppingItemTicket(item);
+  if (linkedTicket) {
+    upsertTicketMaterialInPlace(linkedTicket, { ...item, status: 'bought' }, false);
+  }
+
   shoppingItems = shoppingItems.filter(x => x.id !== itemId);
   await persistShoppingItemsState(snap, label);
 }
@@ -3495,58 +4256,212 @@ async function deleteShoppingItem(itemId) {
   if (!item) return;
   await flushPreviousUndoIfPending();
   const snap = cloneStateSnapshot(`הוסר פריט קנייה: ${item.name}`);
+
+  const linkedTicket = resolveShoppingItemTicket(item);
+  if (linkedTicket) {
+    upsertTicketMaterialInPlace(linkedTicket, item, true);
+  }
+
   shoppingItems = shoppingItems.filter(x => x.id !== itemId);
   await persistShoppingItemsState(snap, `הוסר מרשימת הקניות: ${item.name}`);
 }
 
-async function convertShoppingItemToTicket(itemId) {
-  const item = shoppingItems.find(x => x.id === itemId);
-  if (!item) return;
-  const res = resolveShoppingItemGarden(item);
-  if (!res.garden) {
-    openShoppingRouteModal(itemId);
-    return;
-  }
-
-  const doConvert = async () => {
-    const qtySuffix = item.qty > 1 ? ` (×${item.qty})` : '';
-    const matLabel = item.status === 'bought'
-      ? `${item.name}${qtySuffix}`
-      : `חסר: ${item.name}${qtySuffix}`;
-    const newTicketObj = {
-      id: generateUniqueTicketId(),
-      town: res.garden.town || 'כללי',
-      kindergarten: gardenTicketKey(res.garden),
-      category: item.category || 'כללי',
-      title: `הצטיידות והתקנה: ${item.name}${qtySuffix}`,
-      description: item.notes ? `הועבר מרשימת קניות • ${item.notes}` : 'הועבר מרשימת הקניות',
-      priority: 'רגילה',
-      status: item.status === 'bought' ? 'בטיפול' : 'ממתין לחלק',
-      assigned_to: getRegionalAssignee(res.garden.region),
-      materials: [matLabel],
-      photo_before: '',
-      photo_after: '',
-      notes: '',
-      created_at: new Date().toISOString()
-    };
-    shoppingItems = shoppingItems.filter(x => x.id !== itemId);
-    enqueueOfflineOp({
-      type: 'upsert_directory',
-      key: 'shopping_items',
-      payload: [{ key: 'shopping_items', value: shoppingItems, updated_at: new Date().toISOString() }]
-    });
-    await saveTicket(newTicketObj, `נפתחה קריאה ל-${gardenDisplayTitle(res.garden)}: ${item.name}`);
-    renderShoppingList();
-  };
-
-  if (!canOpenTickets()) {
-    openPinUnlockModal(doConvert, 'teacher', false);
-  } else {
-    await doConvert();
+function openWorkModalFromShoppingTicket(ticketId) {
+  if (!ticketId) return;
+  closeShoppingModal();
+  if (typeof openWorkModal === 'function') {
+    openWorkModal(ticketId);
   }
 }
 
-// ==================== ROUTE / RE-ROUTE SHOPPING ITEM MODAL ====================
+// ==================== LINK EXISTING SHOPPING ITEM TO AN OPEN TICKET MODAL ====================
+function openShoppingLinkTicketModal(itemId) {
+  const item = shoppingItems.find(x => x.id === itemId);
+  if (!item) return;
+
+  activeLinkingShoppingItemId = itemId;
+  selectedLinkTicketId = item.ticketId || '';
+
+  const lbl = document.getElementById('sltmItemLabel');
+  if (lbl) {
+    const res = resolveShoppingItemGarden(item);
+    const qtyText = item.qty > 1 ? ` (×${item.qty})` : '';
+    lbl.textContent = `${getCategoryIcon(item.category)} ${item.name}${qtyText}${res.isRouted ? ' • 🏫 ' + res.displayName : ''}`;
+  }
+  const searchInp = document.getElementById('sltmSearchInput');
+  if (searchInp) searchInp.value = '';
+  const scopeSel = document.getElementById('sltmScopeSelect');
+  if (scopeSel) scopeSel.value = 'SMART';
+
+  renderShoppingLinkTicketsList();
+  document.getElementById('shoppingLinkTicketModal')?.classList.remove('hidden');
+}
+
+function closeShoppingLinkTicketModal() {
+  document.getElementById('shoppingLinkTicketModal')?.classList.add('hidden');
+  activeLinkingShoppingItemId = null;
+}
+
+function selectShoppingLinkTicketTarget(ticketId) {
+  selectedLinkTicketId = ticketId;
+  renderShoppingLinkTicketsList();
+}
+
+function renderShoppingLinkTicketsList() {
+  const container = document.getElementById('sltmTicketsList');
+  const confirmBtn = document.getElementById('sltmConfirmBtn');
+  if (!container || !activeLinkingShoppingItemId) return;
+
+  const item = shoppingItems.find(x => x.id === activeLinkingShoppingItemId);
+  if (!item) return;
+
+  const q = (document.getElementById('sltmSearchInput')?.value || '').trim();
+  const scope = document.getElementById('sltmScopeSelect')?.value || 'SMART';
+
+  const smartMatches = findMatchingOpenTicketsForShoppingItem(item.name, item.category, scope === 'SMART' ? item.gardenId : '');
+  const scoreMap = new Map(smartMatches.map(m => [m.ticket.id, m]));
+
+  let candidates = [];
+  if (scope === 'SMART' && !q) {
+    if (smartMatches.length > 0) {
+      candidates = smartMatches;
+    } else {
+      // Fallback: show nationwide smart matches if institution had none
+      candidates = findMatchingOpenTicketsForShoppingItem(item.name, item.category, '');
+    }
+  } else {
+    candidates = tickets
+      .filter(t => t.status !== 'טופלה')
+      .map(t => {
+        const hit = scoreMap.get(t.id);
+        const ctx = resolveTicketContext(t);
+        return hit || {
+          ticket: t,
+          score: 0,
+          isStrongMatch: false,
+          reason: t.category || 'כללי',
+          gardenObj: ctx.garden,
+          gardenLabel: ctx.displayName || t.kindergarten || ''
+        };
+      });
+    if (q) {
+      candidates = candidates.filter(m =>
+        matchesSmartSearch(`${m.ticket.id} ${m.ticket.title} ${m.ticket.description || ''} ${m.gardenLabel} ${m.ticket.category || ''}`, q)
+      );
+    }
+    candidates.sort((a, b) => b.score - a.score);
+  }
+
+  let html = '';
+  if (item.ticketId && !q) {
+    const isUnlinkSelected = selectedLinkTicketId === '';
+    html += `
+      <button type="button" onclick="selectShoppingLinkTicketTarget('')" class="w-full text-right p-2.5 rounded-xl border-2 transition flex items-center justify-between gap-2 ${isUnlinkSelected ? 'bg-rose-50 border-rose-500' : 'bg-slate-50 border-slate-200 hover:border-rose-300'}">
+        <div class="text-xs font-extrabold text-rose-800">🔓 בטל שיוך מקריאה (השאר ברשימת קניות בלבד)</div>
+        <span class="shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${isUnlinkSelected ? 'bg-rose-600 border-rose-600 text-white' : 'border-slate-300 bg-white'}">${isUnlinkSelected ? '✓' : ''}</span>
+      </button>
+    `;
+  }
+
+  if (!candidates.length) {
+    html += `
+      <div class="bg-amber-50 border border-amber-300 rounded-xl p-4 text-center space-y-2">
+        <div class="text-xs font-extrabold text-amber-950">⚠️ לא נמצאה קריאה פתוחה מתאימה</div>
+        <p class="text-[11px] font-semibold text-amber-900">אפשר לעבור ל״🌍 כל הפתוחות״ למעלה, או ללחוץ על <b>➕ פתח קריאה חדשה</b> למטה כדי לפתוח קריאה ולנתב אליה את הפריט.</p>
+      </div>
+    `;
+  } else {
+    html += candidates.slice(0, 30).map(m => {
+      const isSelected = selectedLinkTicketId === m.ticket.id;
+      return `
+        <button type="button" onclick="selectShoppingLinkTicketTarget('${escapeAttr(m.ticket.id)}')" class="w-full text-right p-2.5 rounded-xl border-2 transition flex items-center justify-between gap-2 ${isSelected ? 'bg-teal-50 border-teal-600 shadow-xs' : 'bg-white border-slate-200 hover:border-teal-300'}">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">${escapeHtml(m.ticket.id)}</span>
+              ${m.isStrongMatch ? `<span class="text-[10px] font-extrabold bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">✨ ${escapeHtml(m.reason)}</span>` : ''}
+              ${priorityBadge(m.ticket.priority)}
+            </div>
+            <div class="text-xs font-extrabold text-slate-900">${escapeHtml(m.ticket.title)}</div>
+            <div class="text-[10px] font-bold text-slate-500">🏫 ${escapeHtml(m.gardenLabel)} • ${escapeHtml(m.ticket.status)}</div>
+          </div>
+          <span class="shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${isSelected ? 'bg-teal-700 border-teal-700 text-white' : 'border-slate-300 bg-white'}">${isSelected ? '✓' : ''}</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  container.innerHTML = html;
+
+  if (confirmBtn) {
+    if (selectedLinkTicketId) {
+      const tk = tickets.find(x => x.id === selectedLinkTicketId);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = tk ? `🔗 שייך אל: ${tk.id} • ${tk.title.slice(0, 26)}` : '🔗 שייך לקריאה שנבחרה';
+      confirmBtn.className = 'flex-1 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition';
+    } else if (item.ticketId) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '🔓 בטל שיוך מקריאה';
+      confirmBtn.className = 'flex-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition';
+    } else {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'בחר קריאה פתוחה מהרשימה';
+      confirmBtn.className = 'flex-1 bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 rounded-xl cursor-not-allowed';
+    }
+  }
+}
+
+async function confirmShoppingLinkTicket() {
+  if (!activeLinkingShoppingItemId) return;
+  const idx = shoppingItems.findIndex(x => x.id === activeLinkingShoppingItemId);
+  if (idx < 0) return;
+
+  await flushPreviousUndoIfPending();
+  const prevItem = shoppingItems[idx];
+  const oldTicket = resolveShoppingItemTicket(prevItem);
+  const newTicket = selectedLinkTicketId ? tickets.find(x => x.id === selectedLinkTicketId) : null;
+
+  const snap = cloneStateSnapshot(newTicket
+    ? `שויך "${prevItem.name}" לקריאה ${newTicket.id}`
+    : `בוטל שיוך "${prevItem.name}" מקריאה`);
+
+  if (oldTicket && (!newTicket || oldTicket.id !== newTicket.id)) {
+    upsertTicketMaterialInPlace(oldTicket, prevItem, true);
+  }
+
+  const nextItem = { ...prevItem };
+  if (newTicket) {
+    const ctx = resolveTicketContext(newTicket);
+    nextItem.ticketId = newTicket.id;
+    nextItem.ticketTitle = newTicket.title;
+    if (ctx.garden) {
+      nextItem.gardenId = ctx.garden.id;
+      nextItem.gardenLabel = gardenDisplayTitle(ctx.garden);
+      nextItem.town = ctx.garden.town || '';
+      nextItem.region = ctx.garden.region || '';
+    }
+    upsertTicketMaterialInPlace(newTicket, nextItem, false);
+  } else {
+    nextItem.ticketId = '';
+    nextItem.ticketTitle = '';
+  }
+
+  shoppingItems[idx] = nextItem;
+  closeShoppingLinkTicketModal();
+  await persistShoppingItemsState(snap, newTicket
+    ? `🔗 שויך "${nextItem.name}" לקריאה ${newTicket.id}`
+    : `🔓 בוטל שיוך "${nextItem.name}" מקריאה`);
+}
+
+function openNewTicketPromptForExistingShoppingItem() {
+  if (!activeLinkingShoppingItemId) return;
+  const item = shoppingItems.find(x => x.id === activeLinkingShoppingItemId);
+  if (!item) return;
+  const idCopy = item.id;
+  closeShoppingLinkTicketModal();
+  openShopNoTicketPromptSingle(item, idCopy);
+}
+
+// ==================== ROUTE / RE-ROUTE SHOPPING ITEM TO INSTITUTION MODAL ====================
 function openShoppingRouteModal(itemId) {
   const item = shoppingItems.find(x => x.id === itemId);
   if (!item) return;
@@ -3659,16 +4574,44 @@ async function confirmShoppingItemRoute() {
   const targetLabel = g ? gardenDisplayTitle(g) : 'מלאי כללי / רכב';
   const snap = cloneStateSnapshot(`נותב "${item.name}" אל ${targetLabel}`);
 
-  shoppingItems[idx] = {
+  // If moving to a different institution, unlink from old institution's ticket and try auto-linking to new institution's open ticket
+  const oldTicket = resolveShoppingItemTicket(item);
+  if (oldTicket && (!g || resolveTicketContext(oldTicket).garden?.id !== g.id)) {
+    upsertTicketMaterialInPlace(oldTicket, item, true);
+  }
+
+  const nextItem = {
     ...item,
     gardenId: g ? g.id : '',
     gardenLabel: g ? gardenDisplayTitle(g) : '',
     town: g ? g.town : '',
-    region: g ? g.region : ''
+    region: g ? g.region : '',
+    ticketId: '',
+    ticketTitle: ''
   };
 
+  let autoLinkedTicket = null;
+  if (g) {
+    const matches = findMatchingOpenTicketsForShoppingItem(nextItem.name, nextItem.category, g.id);
+    const topStrong = matches.find(m => m.isStrongMatch);
+    if (topStrong) {
+      autoLinkedTicket = topStrong.ticket;
+      nextItem.ticketId = autoLinkedTicket.id;
+      nextItem.ticketTitle = autoLinkedTicket.title;
+      upsertTicketMaterialInPlace(autoLinkedTicket, nextItem, false);
+    }
+  }
+
+  shoppingItems[idx] = nextItem;
   closeShoppingRouteModal();
-  await persistShoppingItemsState(snap, `🏫 נותב "${item.name}" ← ${targetLabel}`);
+  await persistShoppingItemsState(snap, autoLinkedTicket
+    ? `🏫 נותב "${nextItem.name}" ← ${targetLabel} (🔗 שויך לקריאה ${autoLinkedTicket.id})`
+    : `🏫 נותב "${nextItem.name}" ← ${targetLabel}`);
+
+  // If routed to a specific institution and NO matching open ticket was found -> ask whether to open a new ticket!
+  if (g && !autoLinkedTicket) {
+    openShopNoTicketPromptSingle(nextItem, nextItem.id);
+  }
 }
 
 function getCategoryIcon(cat) {
@@ -3686,6 +4629,7 @@ function getCategoryIcon(cat) {
 
 function renderManualShoppingItemCard(item, hideInstitutionHeader = false) {
   const res = resolveShoppingItemGarden(item);
+  const linkedTicket = resolveShoppingItemTicket(item);
   const isBought = item.status === 'bought';
   const qtyBadge = item.qty > 1
     ? `<span class="text-[11px] font-extrabold bg-purple-700 text-white px-2 py-0.5 rounded-full">×${item.qty}</span>`
@@ -3694,8 +4638,21 @@ function renderManualShoppingItemCard(item, hideInstitutionHeader = false) {
     ? `<span class="text-[11px] font-extrabold text-teal-900 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">🏫 ${escapeHtml(res.displayName)}${res.town ? ' • ' + escapeHtml(res.town) : ''}</span>`
     : `<span class="text-[11px] font-extrabold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md">⚠️ ללא מוסד (מלאי כללי)</span>`;
 
+  const ticketBadgeHtml = linkedTicket
+    ? `
+      <div class="mt-1.5 flex items-center gap-1.5 flex-wrap">
+        <button type="button" onclick="openWorkModalFromShoppingTicket('${escapeAttr(linkedTicket.id)}')" class="inline-flex items-center gap-1 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-2xs transition">
+          <span>🔗</span>
+          <span>קריאה ${escapeHtml(linkedTicket.id)}: ${escapeHtml(linkedTicket.title)}</span>
+        </button>
+      </div>
+    `
+    : (item.ticketId
+        ? `<div class="mt-1 text-[10px] font-bold text-slate-400">🔗 שויך לקריאה ${escapeHtml(item.ticketId)} (נסגרה/ארכיון)</div>`
+        : '');
+
   return `
-    <div class="rounded-2xl p-3 border-2 space-y-2 transition ${isBought ? 'bg-emerald-50/70 border-emerald-300' : 'bg-white border-purple-200/90 shadow-2xs'}">
+    <div class="rounded-2xl p-3 border-2 space-y-2 transition ${isBought ? 'bg-emerald-50/70 border-emerald-300' : (linkedTicket ? 'bg-white border-teal-300 shadow-2xs' : 'bg-white border-purple-200/90 shadow-2xs')}">
       <div class="flex items-start justify-between gap-2">
         <div class="flex items-start gap-2.5 min-w-0">
           <button type="button" onclick="toggleShoppingItemBought('${escapeAttr(item.id)}')" title="${isBought ? 'החזר לסטטוס לקנות' : 'סמן כנקנה בחנות'}" class="mt-0.5 w-6 h-6 rounded-lg border-2 flex items-center justify-center text-xs font-extrabold shrink-0 transition ${isBought ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-purple-400 bg-purple-50 text-purple-700'}">
@@ -3715,6 +4672,7 @@ function renderManualShoppingItemCard(item, hideInstitutionHeader = false) {
             ` : `
               <div class="text-[11px] font-bold text-slate-500 mt-0.5">${getCategoryIcon(item.category)} ${escapeHtml(item.category)}</div>
             `}
+            ${ticketBadgeHtml}
             ${item.notes ? `<div class="text-[11px] font-semibold text-slate-600 mt-1">📝 ${escapeHtml(item.notes)}</div>` : ''}
           </div>
         </div>
@@ -3722,23 +4680,21 @@ function renderManualShoppingItemCard(item, hideInstitutionHeader = false) {
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+        <button type="button" onclick="openShoppingLinkTicketModal('${escapeAttr(item.id)}')" class="${linkedTicket ? 'bg-teal-50 hover:bg-teal-100 text-teal-900 border-teal-300' : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'} border text-[11px] font-extrabold py-1.5 px-2.5 rounded-xl transition">
+          ${linkedTicket ? '🔗 שנה קריאה' : '🔗 שייך לקריאה'}
+        </button>
         <button type="button" onclick="openShoppingRouteModal('${escapeAttr(item.id)}')" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-[11px] font-extrabold py-1.5 px-2.5 rounded-xl transition">
-          ${res.isRouted ? '🔄 שנה מוסד' : '🏫 נתב למוסד'}
+          ${res.isRouted ? '🔄 מוסד' : '🏫 נתב למוסד'}
         </button>
         ${isBought ? `
           <button type="button" onclick="markShoppingItemDelivered('${escapeAttr(item.id)}')" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold py-1.5 px-2.5 rounded-xl shadow-xs transition">
-            🏫 נמסר למוסד / הושלם
+            🏫 נמסר / הושלם
           </button>
         ` : `
           <button type="button" onclick="toggleShoppingItemBought('${escapeAttr(item.id)}')" class="flex-1 bg-purple-700 hover:bg-purple-800 text-white text-[11px] font-extrabold py-1.5 px-2.5 rounded-xl shadow-xs transition">
             ✅ סמן כנקנה
           </button>
         `}
-        ${res.garden ? `
-          <button type="button" onclick="convertShoppingItemToTicket('${escapeAttr(item.id)}')" title="הפוך לקריאת תחזוקה רשמית במוסד זה" class="bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-900 border border-slate-200 text-[11px] font-bold py-1.5 px-2 rounded-xl transition">
-            📋 לקריאה
-          </button>
-        ` : ''}
       </div>
     </div>
   `;
@@ -3787,12 +4743,17 @@ function getFilteredShoppingData() {
   const stFilter = document.getElementById('shopStatusFilter')?.value || 'ALL';
 
   let filteredManual = shoppingItems.slice();
-  let filteredTickets = tickets.filter(t => t.status === 'ממתין לחלק');
+  let filteredTickets = getUncoveredWaitingTickets(tickets.filter(t => t.status === 'ממתין לחלק'));
 
   if (stFilter === 'TO_BUY') {
     filteredManual = filteredManual.filter(it => it.status !== 'bought');
   } else if (stFilter === 'BOUGHT') {
     filteredManual = filteredManual.filter(it => it.status === 'bought');
+    filteredTickets = [];
+  } else if (stFilter === 'LINKED') {
+    filteredManual = filteredManual.filter(it => Boolean(resolveShoppingItemTicket(it)));
+  } else if (stFilter === 'UNLINKED') {
+    filteredManual = filteredManual.filter(it => !resolveShoppingItemTicket(it));
     filteredTickets = [];
   } else if (stFilter === 'UNROUTED') {
     filteredManual = filteredManual.filter(it => !resolveShoppingItemGarden(it).isRouted);
@@ -3802,7 +4763,8 @@ function getFilteredShoppingData() {
   if (q) {
     filteredManual = filteredManual.filter(it => {
       const res = resolveShoppingItemGarden(it);
-      return matchesSmartSearch(`${it.name} ${it.category} ${it.notes} ${res.displayName} ${res.town} ${res.region} ${res.address}`, q);
+      const tk = resolveShoppingItemTicket(it);
+      return matchesSmartSearch(`${it.name} ${it.category} ${it.notes} ${res.displayName} ${res.town} ${res.region} ${res.address} ${tk ? tk.id + ' ' + tk.title : ''}`, q);
     });
     filteredTickets = filteredTickets.filter(t => {
       const ctx = resolveTicketContext(t);
@@ -3822,7 +4784,7 @@ function renderShoppingList() {
 
   const tabBadge = document.getElementById('shopTabCountBadge');
   if (tabBadge) {
-    tabBadge.textContent = String(shoppingItems.length + tickets.filter(t => t.status === 'ממתין לחלק').length);
+    tabBadge.textContent = String(shoppingItems.length + getUncoveredWaitingTickets(tickets.filter(t => t.status === 'ממתין לחלק')).length);
   }
 
   if (totalShown === 0) {
@@ -3831,7 +4793,7 @@ function renderShoppingList() {
       <div class="bg-slate-50 rounded-2xl p-6 text-center border border-slate-200/80 space-y-2.5">
         <div class="text-3xl">${hasAnyAtAll ? '🔍' : '🛒'}</div>
         <div class="text-sm font-extrabold text-slate-800">${hasAnyAtAll ? 'אין פריטים התואמים לסינון הנוכחי' : 'רשימת הקניות ריקה כרגע'}</div>
-        <p class="text-xs text-slate-500 leading-relaxed">אפשר להכניס כאן פריט בודד או להדביק רשימת קניות שלמה ולנתב כל פריט למוסד הנכון.</p>
+        <p class="text-xs text-slate-500 leading-relaxed">אפשר להכניס כאן פריט בודד או להדביק רשימת קניות שלמה — המערכת משייכת אוטומטית לקריאות פתוחות או מציעה לפתוח קריאה חדשה.</p>
         ${!hasAnyAtAll ? `
           <button type="button" onclick="switchShoppingTab('add')" class="bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm transition">
             ➕ הכנס רשימת קניות עכשיו
@@ -3843,7 +4805,6 @@ function renderShoppingList() {
   }
 
   if (shoppingGroupMode === 'institution') {
-    // Group by Institution (so you can see everything going to each institution!)
     const instMap = new Map();
     const ensureInst = (key, label, gardenObj, town, region) => {
       if (!instMap.has(key)) {
@@ -3903,7 +4864,7 @@ function renderShoppingList() {
     return;
   }
 
-  // Default: Group by Category (organized by hardware store department)
+  // Default: Group by Category
   const byCat = new Map();
   const ensureCat = (cat) => {
     const c = cat || 'כללי';
@@ -3969,12 +4930,14 @@ function buildShoppingListWhatsAppText() {
 
     filteredManual.forEach(it => {
       const res = resolveShoppingItemGarden(it);
+      const tk = resolveShoppingItemTicket(it);
       const instTitle = res.isRouted
         ? gardenNameWithAddressText(res.garden, res.displayName, res.town)
         : '📦 מלאי כללי / רכב';
       const qtyStr = it.qty > 1 ? ` (×${it.qty})` : '';
       const chk = it.status === 'bought' ? '✅' : '⬜';
-      pushInst(instTitle, `${chk} ${it.name}${qtyStr}${it.notes ? ' — ' + it.notes : ''}`);
+      const tkTag = tk ? ` [קריאה: ${tk.title}]` : '';
+      pushInst(instTitle, `${chk} ${it.name}${qtyStr}${tkTag}${it.notes ? ' — ' + it.notes : ''}`);
     });
 
     filteredTickets.forEach(t => {
@@ -4001,10 +4964,12 @@ function buildShoppingListWhatsAppText() {
 
     filteredManual.forEach(it => {
       const res = resolveShoppingItemGarden(it);
+      const tk = resolveShoppingItemTicket(it);
       const instPart = res.isRouted ? ` ← *${res.displayName}${res.town ? ' (' + res.town + ')' : ''}*` : ' ← מלאי כללי';
       const qtyStr = it.qty > 1 ? ` (×${it.qty})` : '';
       const chk = it.status === 'bought' ? '✅' : '⬜';
-      pushCat(it.category, `${chk} ${it.name}${qtyStr}${instPart}`);
+      const tkTag = tk ? ` [${tk.title}]` : '';
+      pushCat(it.category, `${chk} ${it.name}${qtyStr}${instPart}${tkTag}`);
     });
 
     filteredTickets.forEach(t => {
@@ -5591,6 +6556,7 @@ function computeTruckLoadChecklist() {
   });
 
   // Also pull direct Shopping List items routed to any stop in today's route into Must-Load!
+  const countedLinkedTicketMats = new Set();
   shoppingItems.forEach(item => {
     if (!item.gardenId || !validStopIds.has(item.gardenId)) return;
     const g = gardensList.find(x => x.id === item.gardenId);
@@ -5598,7 +6564,11 @@ function computeTruckLoadChecklist() {
     const cleanName = String(item.name || '').trim();
     if (!cleanName) return;
     const qtyNum = Math.max(1, parseInt(item.qty, 10) || 1);
-    const k = 'must:' + normalizeMaterialKey(cleanName);
+    const normKey = normalizeMaterialKey(cleanName);
+    if (item.ticketId) {
+      countedLinkedTicketMats.add(item.ticketId + '::' + normKey);
+    }
+    const k = 'must:' + normKey;
     if (!mustLoadMap.has(k)) {
       mustLoadMap.set(k, { key: k, name: cleanName, count: 0, hasOrderedFlag: false, sources: [] });
     }
@@ -5624,8 +6594,10 @@ function computeTruckLoadChecklist() {
       hasAnyIdentifiedNeed = true;
       explicitMats.forEach(rawMat => {
         const isMissing = rawMat.startsWith('חסר:');
-        const cleanName = rawMat.replace(/^חסר:\s*/, '').trim() || rawMat;
-        const k = 'must:' + normalizeMaterialKey(cleanName);
+        const cleanName = rawMat.replace(/^חסר:\s*/, '').replace(/\s*\(×\d+\)\s*$/, '').trim() || rawMat;
+        const normKey = normalizeMaterialKey(cleanName);
+        if (countedLinkedTicketMats.has(t.id + '::' + normKey)) return;
+        const k = 'must:' + normKey;
         if (!mustLoadMap.has(k)) {
           mustLoadMap.set(k, { key: k, name: cleanName, count: 0, hasOrderedFlag: false, sources: [] });
         }
@@ -6232,6 +7204,8 @@ function closeTopmostSubModalIfOpen() {
   const subModalClosers = [
     { id: 'imageModal', close: () => document.getElementById('imageModal')?.classList.add('hidden') },
     { id: 'waMultiReportModal', close: () => { if (typeof closeMultiWhatsAppReportModal === 'function') closeMultiWhatsAppReportModal(); } },
+    { id: 'shopNoTicketPromptModal', close: () => { if (typeof closeShopNoTicketPromptModal === 'function') closeShopNoTicketPromptModal(); } },
+    { id: 'shoppingLinkTicketModal', close: () => { if (typeof closeShoppingLinkTicketModal === 'function') closeShoppingLinkTicketModal(); } },
     { id: 'shoppingRouteModal', close: () => { if (typeof closeShoppingRouteModal === 'function') closeShoppingRouteModal(); } },
     { id: 'transferTicketModal', close: () => { if (typeof closeTransferTicketModal === 'function') closeTransferTicketModal(); } },
     { id: 'changePinModal', close: () => { if (typeof closeChangePinModal === 'function') closeChangePinModal(); } },

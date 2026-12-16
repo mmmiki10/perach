@@ -722,7 +722,9 @@
               <option value="ALL">הכל</option>
               <option value="TO_BUY">🛒 לקנות בלבד</option>
               <option value="BOUGHT">✅ נקנה (למסירה למוסד)</option>
-              <option value="UNROUTED">⚠️ ללא מוסד (לניתוב)</option>
+              <option value="LINKED">🔗 משויך לקריאה</option>
+              <option value="UNLINKED">⚠️ לא משויך לקריאה</option>
+              <option value="UNROUTED">📦 ללא מוסד (מלאי כללי)</option>
             </select>
           </div>
         </div>
@@ -753,7 +755,7 @@
 
           <div>
             <label class="block text-[11px] font-bold text-slate-700 mb-1">קטגוריה (מחלקה בחנות):</label>
-            <select id="shopSingleCategory" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none">
+            <select id="shopSingleCategory" onchange="updateShopSingleTicketMatchPreview()" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none">
               <option value="אינסטלציה">💧 אינסטלציה</option>
               <option value="חשמל">💡 חשמל</option>
               <option value="מיזוג">❄️ מיזוג</option>
@@ -774,7 +776,21 @@
               <select id="shopSingleRegionFilter" onchange="populateShopSingleGardenOptions()" class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none"></select>
               <input id="shopSingleGardenSearch" oninput="debounceUi('shopSingleGSearch', populateShopSingleGardenOptions, 100)" placeholder="🔍 חפש שם מוסד / יישוב / כתובת..." class="bg-slate-50 border border-slate-300 focus:border-purple-600 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none" />
             </div>
-            <select id="shopSingleGardenSelect" class="w-full bg-purple-50/70 border border-purple-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+            <select id="shopSingleGardenSelect" onchange="updateShopSingleTicketMatchPreview()" class="w-full bg-purple-50/70 border border-purple-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+          </div>
+
+          <!-- Smart Open-Ticket Matching Preview Box -->
+          <div id="shopSingleTicketMatchBox" class="bg-white border border-teal-200 rounded-xl p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label for="shopSingleTicketSelect" class="text-xs font-extrabold text-teal-950">🔗 שיוך אוטומטי לקריאה פתוחה:</label>
+              <span id="shopSingleTicketMatchBadge" class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">הקלד פריט לבדיקה</span>
+            </div>
+            <select id="shopSingleTicketSelect" class="w-full bg-teal-50/70 border border-teal-300 rounded-xl px-2.5 py-2 text-xs font-extrabold text-slate-900 outline-none">
+              <option value="__AUTO__">🔍 זיהוי אוטומטי בעת הוספה</option>
+            </select>
+            <p id="shopSingleTicketMatchHint" class="text-[11px] text-slate-500 font-semibold leading-snug">
+              המערכת מחפשת קריאה פתוחה מתאימה. אם לא תימצא קריאה פתוחה — תישאל אם לפתוח קריאה חדשה ולנתב אליה את הפריט.
+            </p>
           </div>
 
           <div>
@@ -882,6 +898,137 @@
           🏫 שמור ניתוב למוסד
         </button>
         <button type="button" onclick="closeShoppingRouteModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm">ביטול</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ==================== MODAL: PROMPT TO OPEN NEW TICKET WHEN NO MATCHING OPEN TICKET FOUND ==================== -->
+  <div id="shopNoTicketPromptModal" onclick="if(event.target===this) closeShopNoTicketPromptModal()" style="z-index: 78;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[93vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center text-xl">🔍</span>
+          <div>
+            <h3 id="sntpHeaderTitle" class="text-base sm:text-lg font-extrabold text-slate-900">לא נמצאה קריאה פתוחה מתאימה</h3>
+            <p id="sntpHeaderSub" class="text-[11px] text-slate-500">האם לפתוח קריאה חדשה ולנתב אליה את הפריט?</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeShopNoTicketPromptModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <!-- SINGLE ITEM PROMPT BODY -->
+      <div id="sntpSingleBody" class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-1">
+          <div class="text-xs font-extrabold text-amber-950">🛒 הפריט שביקשת להוסיף:</div>
+          <div id="sntpSingleItemSummary" class="text-sm font-extrabold text-slate-900"></div>
+          <p class="text-[11px] font-semibold text-amber-900 leading-relaxed">לא נמצאה קריאה פתוחה שמתאימה לפריט זה. תוכל לפתוח עכשיו קריאה חדשה שהפריט ישויך אליה אוטומטית (בסטטוס "ממתין לחלק"), או לשמור ברשימת הקניות בלבד.</p>
+        </div>
+
+        <!-- New Ticket Quick Form -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+          <div class="text-xs font-extrabold text-teal-900">📋 פרטי הקריאה החדשה שתיפתח (ניתן לערוך):</div>
+
+          <div class="space-y-1.5">
+            <label class="block text-[11px] font-bold text-slate-700">🏫 לאיזה מוסד לפתוח את הקריאה? *</label>
+            <input id="sntpGardenSearch" oninput="debounceUi('sntpGSearch', populateSntpGardenOptions, 100)" placeholder="🔍 חפש חלק משם מוסד, יישוב או כתובת..." class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 outline-none" />
+            <select id="sntpGardenSelect" onchange="renderSntpOtherOpenTicketsForGarden()" class="w-full bg-white border border-teal-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">📝 מהות התקלה / כותרת הקריאה:</label>
+            <input id="sntpTicketTitle" placeholder="לדוגמה: החלפה / התקנת ברז ניל" class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">🔧 תחום:</label>
+              <select id="sntpTicketCategory" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 outline-none">
+                <option value="אינסטלציה">💧 אינסטלציה</option>
+                <option value="חשמל">💡 חשמל</option>
+                <option value="מיזוג">❄️ מיזוג</option>
+                <option value="נגרות ואלומיניום">🚪 נגרות ואלומיניום</option>
+                <option value="מסגרות ובנייה">🔧 מסגרות ובנייה</option>
+                <option value="בטיחות וחצר">🛡️ בטיחות וחצר</option>
+                <option value="כללי">📦 כללי</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">⚡ דחיפות:</label>
+              <select id="sntpTicketPriority" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-extrabold text-slate-900 outline-none">
+                <option value="רגילה" selected>🟢 רגילה</option>
+                <option value="גבוהה">🟠 גבוהה</option>
+                <option value="דחופה">🔴 דחופה</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Optional: Other Open Tickets at Selected Institution (in case user wants to link to one of them instead) -->
+        <div id="sntpOtherTicketsBox" class="hidden bg-teal-50/70 border border-teal-200 rounded-2xl p-3 space-y-1.5">
+          <div class="text-xs font-extrabold text-teal-950">🔗 או שייך לאחת הקריאות הפתוחות הקיימות במוסד זה:</div>
+          <div id="sntpOtherTicketsList" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- BULK ITEMS PROMPT BODY -->
+      <div id="sntpBulkBody" class="hidden mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-1">
+          <div id="sntpBulkIntro" class="text-xs font-extrabold text-amber-950">לפריטים הבאים לא נמצאה קריאה פתוחה מתאימה:</div>
+          <p class="text-[11px] font-semibold text-amber-900 leading-relaxed">סמן לאילו פריטים לפתוח קריאה חדשה ולנתב אליה את הפריט (חובה שייבחר מוסד לכל קריאה שתיפתח). פריטים לא מסומנים יישמרו ברשימת הקניות בלבד.</p>
+        </div>
+        <div id="sntpBulkItemsList" class="space-y-2"></div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
+        <button type="button" id="sntpOpenNewTicketBtn" onclick="confirmShopNoTicketOpenNew()" class="flex-1 bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-3 rounded-xl shadow transition">
+          ✅ כן, פתח קריאה חדשה ונתב אליה
+        </button>
+        <button type="button" id="sntpShoppingOnlyBtn" onclick="confirmShopNoTicketKeepShoppingOnly()" class="bg-purple-50 hover:bg-purple-100 text-purple-950 border border-purple-300 font-extrabold text-xs py-3 px-3.5 rounded-xl transition">
+          🛒 שמור לקניות בלבד
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: LINK EXISTING SHOPPING ITEM TO AN OPEN TICKET ==================== -->
+  <div id="shoppingLinkTicketModal" onclick="if(event.target===this) closeShoppingLinkTicketModal()" style="z-index: 76;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-9 h-9 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center text-lg">🔗</span>
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">שיוך פריט קנייה לקריאה פתוחה</h3>
+            <p class="text-[11px] text-slate-500">חבר את הפריט לקריאה קיימת או פתח עבורו קריאה חדשה</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeShoppingLinkTicketModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <div class="bg-purple-50 border border-purple-200 rounded-xl p-3 space-y-0.5">
+          <div class="text-[11px] font-bold text-purple-800">פריט קנייה:</div>
+          <div id="sltmItemLabel" class="text-sm font-extrabold text-slate-900"></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+          <input id="sltmSearchInput" oninput="debounceUi('sltmSearch', renderShoppingLinkTicketsList, 100)" placeholder="🔍 חפש קריאה לפי תקלה, מוסד, יישוב או מזהה..." class="w-full bg-slate-50 border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+          <select id="sltmScopeSelect" onchange="renderShoppingLinkTicketsList()" class="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-extrabold text-slate-800 outline-none">
+            <option value="SMART">✨ התאמות + מוסד</option>
+            <option value="ALL">🌍 כל הפתוחות</option>
+          </select>
+        </div>
+
+        <div id="sltmTicketsList" class="space-y-1.5 max-h-64 overflow-y-auto pr-0.5"></div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
+        <button type="button" id="sltmConfirmBtn" onclick="confirmShoppingLinkTicket()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition">
+          🔗 שייך לקריאה שנבחרה
+        </button>
+        <button type="button" onclick="openNewTicketPromptForExistingShoppingItem()" class="bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs py-3 px-3.5 rounded-xl shadow-xs transition">
+          ➕ פתח קריאה חדשה
+        </button>
       </div>
     </div>
   </div>
@@ -1913,7 +2060,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 26)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 27)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -2181,8 +2328,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v26"></script>
-  <script src="app-features.js?v=perach-split-v26"></script>
+  <script src="app-core.js?v=perach-split-v27"></script>
+  <script src="app-features.js?v=perach-split-v27"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">
