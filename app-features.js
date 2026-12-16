@@ -1,4 +1,4 @@
-// Perach App Features v33
+// Perach App Features v34
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -4971,35 +4971,70 @@ function scheduleAdminNationalMapRender(shouldFitBounds = false) {
   }, 80);
 }
 
+let _adminMapTileFailCount = 0;
+
 function getTileLayerConfigForMode(mode) {
   if (mode === 'sat') {
     return {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      opts: { maxZoom: 19, attribution: 'Esri Imagery' },
-      btnLabel: '🛰️ לוויין'
+      opts: { maxZoom: 19, attribution: 'Esri Satellite' },
+      btnLabel: '🛰️ לוויין',
+      isLightFilter: false,
+      fallbackUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
     };
   }
   if (mode === 'osm') {
     return {
       url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       opts: { maxZoom: 19, attribution: '© OpenStreetMap' },
-      btnLabel: '🛣️ רחובות'
+      btnLabel: '🛣️ רחובות',
+      isLightFilter: false,
+      fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
     };
   }
+  if (mode === 'esri') {
+    return {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      opts: { maxZoom: 19, attribution: 'Esri World Street Map' },
+      btnLabel: '🗺️ רחובות 2',
+      isLightFilter: true,
+      fallbackUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+    };
+  }
+  // Default 'light': Free OpenStreetMap (Hebrew labels, no API key) with soft pastel-friendly light filter
   return {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    opts: { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap • CARTO' },
-    btnLabel: '🗺️ בהיר'
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    opts: { maxZoom: 19, attribution: '© OpenStreetMap' },
+    btnLabel: '🗺️ בהיר',
+    isLightFilter: true,
+    fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
   };
 }
 
-function applyAdminMapTileLayer() {
+function applyAdminMapTileLayer(forceUrl = '') {
   if (!adminMapInstance || !window.L) return;
   const cfg = getTileLayerConfigForMode(adminMapTileMode);
   if (adminMapTileLayer) {
     adminMapInstance.removeLayer(adminMapTileLayer);
   }
-  adminMapTileLayer = window.L.tileLayer(cfg.url, cfg.opts).addTo(adminMapInstance);
+  const mapEl = document.getElementById('adminNationalMapCanvas');
+  if (mapEl) {
+    mapEl.classList.toggle('perach-map-tiles-light', Boolean(cfg.isLightFilter));
+  }
+  _adminMapTileFailCount = 0;
+  const activeUrl = forceUrl || cfg.url;
+  adminMapTileLayer = window.L.tileLayer(activeUrl, cfg.opts).addTo(adminMapInstance);
+
+  // Automatic failover if primary tile server fails to load
+  if (!forceUrl && cfg.fallbackUrl) {
+    adminMapTileLayer.on('tileerror', () => {
+      _adminMapTileFailCount++;
+      if (_adminMapTileFailCount === 4) {
+        applyAdminMapTileLayer(cfg.fallbackUrl);
+      }
+    });
+  }
+
   const btn = document.getElementById('adminMapTileBtn');
   if (btn) btn.textContent = cfg.btnLabel;
 }
@@ -5370,18 +5405,19 @@ async function initOrUpdateAdminNationalMap(shouldFitBounds = false) {
         zb.gardenCount++;
       });
 
+      const placedZoneLabels = [];
       zoneBuckets.forEach(zb => {
         const polyPts = buildOrganicTerritoryPolygon(zb.coords);
-        let centroid = zb.coords[0];
+        let centroid = [zb.coords[0][0], zb.coords[0][1]];
 
         if (polyPts && polyPts.length >= 3) {
           const poly = L.polygon(polyPts, {
             color: zb.theme.stroke,
             weight: adminMapManagerFilter === zb.managerId ? 3 : 2,
-            opacity: 0.72,
+            opacity: 0.74,
             dashArray: adminMapManagerFilter === zb.managerId ? null : '6, 5',
             fillColor: zb.theme.fill,
-            fillOpacity: adminMapManagerFilter === zb.managerId ? 0.34 : 0.24,
+            fillOpacity: adminMapManagerFilter === zb.managerId ? 0.32 : 0.22,
             smoothFactor: 1.5
           }).addTo(adminMapZonesLayer);
 
@@ -5400,21 +5436,33 @@ async function initOrUpdateAdminNationalMap(shouldFitBounds = false) {
             opacity: 0.7,
             dashArray: '5, 5',
             fillColor: zb.theme.fill,
-            fillOpacity: 0.26
+            fillOpacity: 0.24
           }).addTo(adminMapZonesLayer);
           circ.on('click', () => {
             if (zb.managerId !== '__UNASSIGNED__') {
               setAdminMapManagerFilter(zb.managerId);
             }
           });
-          centroid = zb.coords[0];
+          centroid = [zb.coords[0][0], zb.coords[0][1]];
         }
+
+        // Anti-overlap nudge so nearby region labels (e.g. Elad & Elad/Rosh HaAyin) don't collide
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const tooClose = placedZoneLabels.some(prev =>
+            Math.abs(prev[0] - centroid[0]) < 0.032 && Math.abs(prev[1] - centroid[1]) < 0.09
+          );
+          if (!tooClose) break;
+          centroid[0] += (attempt % 2 === 0 ? 0.034 : -0.034) * Math.ceil((attempt + 1) / 2);
+        }
+        placedZoneLabels.push(centroid);
+
+        const shortMgr = zb.managerId === '__UNASSIGNED__' ? 'ללא מנהל' : zb.managerName;
 
         // Subtle Floating Pastel Territory Pill Label
         const labelHtml = `
-          <div style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transform:translate(-50%,-50%); background:${zb.theme.badgeBg}; color:${zb.theme.badgeText}; border:1.5px solid ${zb.theme.stroke}; padding:2px 8px; border-radius:9999px; font-family:'Heebo',sans-serif; font-size:11px; font-weight:800; box-shadow:0 2px 8px rgba(15,23,42,0.14); opacity:0.94;">
-            <span>👔 ${escapeHtml(zb.managerName)}</span>
-            <span style="opacity:0.75;">• ${escapeHtml(zb.region)}</span>
+          <div style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transform:translate(-50%,-50%); background:${zb.theme.badgeBg}; color:${zb.theme.badgeText}; border:1.5px solid ${zb.theme.stroke}; padding:1.5px 7px; border-radius:9999px; font-family:'Heebo',sans-serif; font-size:10.5px; font-weight:800; box-shadow:0 2px 8px rgba(15,23,42,0.16); opacity:0.95;">
+            <span>👔 ${escapeHtml(shortMgr)}</span>
+            <span style="opacity:0.78;">• ${escapeHtml(zb.region)}</span>
             ${zb.openCount > 0 ? `<span style="background:${zb.theme.stroke}; color:#fff; padding:0 5px; border-radius:999px; font-size:10px;">${zb.openCount}</span>` : ''}
           </div>
         `;
