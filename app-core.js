@@ -101,6 +101,7 @@ let leadSortMode = 'priority_desc';
 
 let collapsedRegions = {};
 let collapsedTowns = {};
+let collapsedGardens = {};
 let expandedClosedGardens = {};
 
 let activeWorkTicketId = null;

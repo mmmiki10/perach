@@ -1304,11 +1304,12 @@ function switchRole(role) {
   ['tech', 'lead', 'admin'].forEach(r => {
     const tab = document.getElementById('tab-' + r);
     const view = document.getElementById('view-' + r);
-    if (r === role) {
+    const hideAdminTab = (r === 'admin' && !isManagerMode());
+    if (r === role && !hideAdminTab) {
       tab.className = 'role-tab py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-white text-teal-900 shadow-sm';
       view.classList.remove('hidden');
     } else {
-      tab.className = 'role-tab py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-teal-100 hover:bg-white/10';
+      tab.className = `${hideAdminTab ? 'hidden ' : ''}role-tab py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-teal-100 hover:bg-white/10`;
       view.classList.add('hidden');
     }
   });
@@ -1631,6 +1632,15 @@ function toggleTownCollapse(townKey) {
   renderAll();
 }
 
+function isGardenCollapsed(gardenKey) {
+  return collapsedGardens[gardenKey] === undefined ? true : Boolean(collapsedGardens[gardenKey]);
+}
+
+function toggleGardenCollapse(gardenKey) {
+  collapsedGardens[gardenKey] = !isGardenCollapsed(gardenKey);
+  renderAll();
+}
+
 // ==================== UNIFIED GROUPED RENDERER ====================
 function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priority_desc', scopeFilters = {}) {
   const regionMap = new Map();
@@ -1760,7 +1770,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-xs sm:text-sm font-extrabold text-slate-900">📍 ${escapeHtml(tNode.town)}</span>
-                  <span class="text-[11px] font-bold text-slate-500">(${tNode.gardens.size} גנים)</span>
+                  <span class="text-[11px] font-bold text-slate-500">(${tNode.gardens.size} מוסדות)</span>
                   ${townUrgentCount > 0 ? `<span class="text-[10px] bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded-full font-extrabold">🔴 ${townUrgentCount} דחופות</span>` : ''}
                 </div>
                 <div class="flex items-center gap-2 text-xs font-bold text-teal-800 shrink-0">
@@ -1790,30 +1800,47 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
             const nav = buildNavigationInfo(gNode.garden, gNode.label, gNode.town);
             const sortedTickets = sortTicketsByMode(gNode.tickets, sortMode);
             const gardenIdForEdit = gNode.garden ? gNode.garden.id : '';
-            const hasUrgent = sortedTickets.some(t => t.status !== 'טופלה' && t.priority === 'דחופה');
+            const urgentCount = sortedTickets.filter(t => t.status !== 'טופלה' && t.priority === 'דחופה').length;
+            const hasUrgent = urgentCount > 0;
+            const gardenCollapseKey = townKey + '::' + gNode.key;
+            const gCollapsed = hasSearchFilter ? false : isGardenCollapsed(gardenCollapseKey);
 
             html += `
-              <!-- Unified Kindergarten Card (With Tickets) -->
-              <div class="bg-white rounded-2xl p-3.5 card-shadow border-2 ${hasUrgent ? 'border-rose-400/80' : 'border-teal-700/20'} space-y-3">
-                <div class="pb-2.5 border-b border-slate-100 space-y-2">
-                  <div class="flex items-start justify-between gap-2">
-                    <div>
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-base font-extrabold text-slate-900">🏫 ${escapeHtml(gNode.label)}</span>
-                        ${gardenAddressBadgeHtml(gNode.garden, gNode.town)}
-                        <span class="text-[11px] font-extrabold bg-teal-100 text-teal-900 px-2 py-0.5 rounded-full">${sortedTickets.length} קריאות</span>
-                        ${hasUrgent ? `<span class="text-[11px] font-extrabold bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">🔴 כולל קריאה דחופה</span>` : ''}
-                      </div>
+              <!-- Unified Institution Card (Collapsible: click header to expand tickets) -->
+              <div class="bg-white rounded-2xl ${gCollapsed ? 'p-3' : 'p-3.5 space-y-3'} card-shadow border-2 ${hasUrgent ? 'border-rose-400/80' : 'border-teal-700/20'}">
+                <div onclick="toggleGardenCollapse('${escapeAttr(gardenCollapseKey)}')" class="flex items-center justify-between gap-2 cursor-pointer select-none ${gCollapsed ? '' : 'pb-2.5 border-b border-slate-100'}">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-sm sm:text-base font-extrabold text-slate-900">🏫 ${escapeHtml(gNode.label)}</span>
+                      ${gardenAddressBadgeHtml(gNode.garden, gNode.town)}
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-wrap mt-1">
+                      <span class="text-[11px] font-extrabold bg-teal-100 text-teal-900 px-2 py-0.5 rounded-full">${sortedTickets.length} ${sortedTickets.length === 1 ? 'קריאה' : 'קריאות'}</span>
+                      ${hasUrgent ? `<span class="text-[11px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full">🔴 ${urgentCount} ${urgentCount === 1 ? 'דחופה' : 'דחופות'}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0 text-teal-800 font-extrabold text-xs">
+                    <span class="hidden sm:inline text-[11px] text-slate-500">${gCollapsed ? 'הצג קריאות' : 'מזער'}</span>
+                    <span class="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-teal-900">${gCollapsed ? '◀' : '▼'}</span>
+                  </div>
+                </div>
+            `;
+
+            if (!gCollapsed) {
+              html += `
+                <div class="space-y-2 pb-2.5 border-b border-slate-100">
+                  ${((gNode.garden && typeof gNode.garden.lat === 'number' && typeof gNode.garden.lng === 'number') || isManagerMode()) ? `
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
                       ${(gNode.garden && typeof gNode.garden.lat === 'number' && typeof gNode.garden.lng === 'number') ? `
-                        <div class="text-[11px] mt-1 text-sky-800 font-semibold">${escapeHtml(nav.label)}</div>
+                        <div class="text-[11px] text-sky-800 font-semibold">${escapeHtml(nav.label)}</div>
+                      ` : '<span></span>'}
+                      ${isManagerMode() ? `
+                        <button type="button" onclick="openAddressModal('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}')" class="shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-slate-200">
+                          ✏️ עריכה / כתובת
+                        </button>
                       ` : ''}
                     </div>
-                    ${isManagerMode() ? `
-                      <button type="button" onclick="openAddressModal('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}')" class="shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-slate-200">
-                        ✏️ עריכה / כתובת
-                      </button>
-                    ` : ''}
-                  </div>
+                  ` : ''}
 
                   <div class="grid ${isManagerMode() ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5">
                     <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-sky-200 transition">
@@ -1916,6 +1943,10 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                     `;
                   }).join('')}
                 </div>
+              `;
+            }
+
+            html += `
               </div>
             `;
           });
