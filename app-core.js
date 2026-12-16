@@ -424,32 +424,34 @@ function selectGateRole(role) {
   const err = document.getElementById('gatePinError');
   if (err) err.classList.add('hidden');
   const inp = document.getElementById('gatePinInput');
-  if (inp) inp.focus();
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
+}
+
+function getExpectedPinForGateRole(role = 'tech') {
+  if (role === 'manager') return currentManagerPin;
+  if (role === 'building') return currentTeacherPin;
+  return currentTechPin;
 }
 
 function evaluateRolePin(entered, preferredRole = 'tech') {
   if (!entered) return null;
 
-  const allSame = (currentManagerPin === currentTeacherPin) && (currentTeacherPin === currentTechPin);
-  if (allSame) {
-    if (entered === currentManagerPin) {
-      if (preferredRole === 'manager') return { ok: true, mode: 'manager', role: 'manager' };
-      if (preferredRole === 'building') return { ok: true, mode: 'teacher', role: 'building' };
-      return { ok: true, mode: 'view', role: 'tech' };
-    }
-    return null;
+  if (preferredRole === 'manager') {
+    return entered === currentManagerPin
+      ? { ok: true, mode: 'manager', role: 'manager' }
+      : null;
   }
-
-  if (entered === currentManagerPin) {
-    return { ok: true, mode: 'manager', role: 'manager' };
+  if (preferredRole === 'building') {
+    return entered === currentTeacherPin
+      ? { ok: true, mode: 'teacher', role: 'building' }
+      : null;
   }
-  if (entered === currentTeacherPin) {
-    return { ok: true, mode: 'teacher', role: 'building' };
-  }
-  if (entered === currentTechPin) {
-    return { ok: true, mode: 'view', role: 'tech' };
-  }
-  return null;
+  return entered === currentTechPin
+    ? { ok: true, mode: 'view', role: 'tech' }
+    : null;
 }
 
 function onGatePinTyping() {
@@ -461,6 +463,14 @@ function onGatePinTyping() {
   const res = evaluateRolePin(entered, selectedGateRole);
   if (res && res.ok) {
     completeGateLogin(res.mode);
+    return;
+  }
+  const expectedPin = getExpectedPinForGateRole(selectedGateRole);
+  if (expectedPin && entered.length >= expectedPin.length) {
+    if (err) {
+      err.textContent = '❌ קוד שגוי לתפקיד שנבחר, נא לנסות שוב';
+      err.classList.remove('hidden');
+    }
   }
 }
 
@@ -473,7 +483,10 @@ function submitGateLogin(e) {
   if (res && res.ok) {
     completeGateLogin(res.mode);
   } else {
-    if (err) err.classList.remove('hidden');
+    if (err) {
+      err.textContent = '❌ קוד שגוי לתפקיד שנבחר, נא לנסות שוב';
+      err.classList.remove('hidden');
+    }
     if (inp) {
       inp.value = '';
       inp.focus();
@@ -787,7 +800,10 @@ function selectUnlockTarget(target) {
   }
 
   const inp = document.getElementById('pinUnlockInput');
-  if (inp) inp.focus();
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
 }
 
 function openPinUnlockModal(actionFn = null, defaultTarget = 'manager', lockTarget = false) {
@@ -815,39 +831,30 @@ function closePinUnlockModal() {
   flushPendingSyncIfIdle();
 }
 
+function getExpectedPinForUnlockTarget(target = 'manager') {
+  if (target === 'manager') return currentManagerPin;
+  if (target === 'teacher') return currentTeacherPin;
+  return currentTechPin;
+}
+
 function evaluateEnteredPin(entered) {
   if (!entered) return null;
 
-  const allSame = (currentManagerPin === currentTeacherPin) && (currentTeacherPin === currentTechPin);
-  if (allSame) {
-    if (entered === currentManagerPin) {
-      if (selectedUnlockTarget === 'manager') return { ok: true, mode: 'manager' };
-      if (selectedUnlockTarget === 'teacher') {
-        if (unlockTargetLocked) return { ok: false, reason: '❌ פעולה זו דורשת קוד מנהל אזור' };
-        return { ok: true, mode: 'teacher' };
-      }
-      if (unlockTargetLocked) return { ok: false, reason: '❌ פעולה זו דורשת קוד מנהל אזור' };
-      return { ok: true, mode: 'view' };
-    }
-    return null;
+  if (selectedUnlockTarget === 'manager') {
+    return entered === currentManagerPin
+      ? { ok: true, mode: 'manager' }
+      : null;
   }
-
-  if (entered === currentManagerPin) {
-    return { ok: true, mode: 'manager' };
+  if (selectedUnlockTarget === 'teacher') {
+    if (unlockTargetLocked) return { ok: false, reason: '❌ פעולה זו דורשת קוד מנהל אזור' };
+    return entered === currentTeacherPin
+      ? { ok: true, mode: 'teacher' }
+      : null;
   }
-  if (entered === currentTeacherPin) {
-    if (unlockTargetLocked && selectedUnlockTarget === 'manager') {
-      return { ok: false, reason: '❌ קוד זה שייך לאחראית מבנה — פעולה זו דורשת קוד מנהל אזור' };
-    }
-    return { ok: true, mode: 'teacher' };
-  }
-  if (entered === currentTechPin) {
-    if (unlockTargetLocked && selectedUnlockTarget === 'manager') {
-      return { ok: false, reason: '❌ קוד זה שייך לאיש שטח — פעולה זו דורשת קוד מנהל אזור' };
-    }
-    return { ok: true, mode: 'view' };
-  }
-  return null;
+  if (unlockTargetLocked) return { ok: false, reason: '❌ פעולה זו דורשת קוד מנהל אזור' };
+  return entered === currentTechPin
+    ? { ok: true, mode: 'view' }
+    : null;
 }
 
 function onPinUnlockTyping() {
@@ -859,6 +866,14 @@ function onPinUnlockTyping() {
   const res = evaluateEnteredPin(entered);
   if (res && res.ok) {
     completePinUnlock(res.mode);
+    return;
+  }
+  const expectedPin = getExpectedPinForUnlockTarget(selectedUnlockTarget);
+  if (expectedPin && entered.length >= expectedPin.length) {
+    if (err) {
+      err.textContent = (res && res.reason) ? res.reason : '❌ קוד שגוי לתפקיד שנבחר, נסה שוב';
+      err.classList.remove('hidden');
+    }
   }
 }
 
@@ -872,7 +887,7 @@ function submitPinUnlock(e) {
     completePinUnlock(res.mode);
   } else {
     if (err) {
-      err.textContent = (res && res.reason) ? res.reason : '❌ קוד שגוי, נסה שוב';
+      err.textContent = (res && res.reason) ? res.reason : '❌ קוד שגוי לתפקיד שנבחר, נסה שוב';
       err.classList.remove('hidden');
     }
     if (inp) {
