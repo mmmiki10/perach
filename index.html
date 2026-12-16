@@ -201,26 +201,6 @@
   <!-- ==================== AUTHENTICATED APP SHELL ==================== -->
   <div id="lockedAppShell" class="hidden">
 
-  <!-- Active Edit Mode Status Bar (Visible when unlocked as Manager or Teacher) -->
-  <div id="editModeActiveBanner" class="hidden max-w-4xl mx-auto px-4 pt-3">
-    <div id="editModeBannerCard" class="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-      <div class="flex items-center gap-2 text-xs font-extrabold">
-        <span id="editModeBannerIcon" class="text-base">🔓</span>
-        <span id="editModeBannerText">מצב עריכה למנהלי אזור פתוח — גישה מלאה לכל האפליקציה</span>
-      </div>
-      <div class="flex items-center gap-1.5">
-        <button id="bannerElevateManagerBtn" onclick="openPinUnlockModal(null, 'manager', true)" class="hidden bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold px-2.5 py-1.5 rounded-xl transition">
-          👔 מעבר למנהל אזור
-        </button>
-        <button id="bannerChangePinBtn" onclick="openChangePinModal()" class="bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-extrabold px-2.5 py-1.5 rounded-xl transition">
-          🔑 שינוי קודים
-        </button>
-        <button id="bannerLockBtn" onclick="lockEditMode()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
-          🔒 נעל עריכה
-        </button>
-      </div>
-    </div>
-  </div>
 
   <!-- Offline Sync Queue Banner -->
   <div id="offlineQueueBanner" class="hidden max-w-4xl mx-auto px-4 pt-3">
@@ -1351,6 +1331,10 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
         </div>
 
+        <div class="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 text-[11px] font-bold leading-snug">
+          ⚠️ לפני שמירה ישירה לענן, ודא בכרטיס הזיהוי למעלה ששם המוסד, האזור והתקלה תקינים (מומלץ להשתמש ב״עריכה ואישור״ לבדיקה מלאה).
+        </div>
+
         <div class="flex flex-col sm:flex-row gap-2 pt-1">
           <button type="button" onclick="applyParsedWhatsAppToForm()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs py-3 px-3 rounded-xl shadow transition">
             ✅ שבץ במקום המתאים (עריכה ואישור)
@@ -1416,14 +1400,28 @@ NOTIFY pgrst, 'reload schema';</pre>
         <div class="flex items-center gap-2.5">
           <span class="w-10 h-10 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center text-xl">📄</span>
           <div>
-            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">סריקת דוח בטיחות / בריאות</h3>
-            <p class="text-[11px] text-slate-500">סינון אוטומטי: מפריד ליקויי תחזוקה מתפעול גן/תברואה ומשבץ לפי אזור וקטגוריה</p>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">סריקת דוח / קליטת רשימת תקלות</h3>
+            <p class="text-[11px] text-slate-500">מפריד ליקויי תחזוקה מתפעול מוסד/תברואה ומכין קריאות לבדיקה לפני העלאה</p>
           </div>
         </div>
         <button onclick="closeReportScannerModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
       </div>
 
       <div class="mt-3.5 space-y-3.5">
+        <!-- Proper Upload Guidelines (Prevents Mistakes) -->
+        <details open class="bg-sky-50/90 border border-sky-200 rounded-2xl p-3 text-xs text-sky-950">
+          <summary class="font-extrabold text-sky-900 cursor-pointer select-none flex items-center justify-between gap-2">
+            <span>💡 הנחיות להעלאה תקינה ומניעת טעויות (מומלץ לקרוא)</span>
+            <span class="text-[10px] font-bold text-sky-700 bg-white border border-sky-200 px-2 py-0.5 rounded-full">הסתר / הצג</span>
+          </summary>
+          <ul class="mt-2 pt-2 border-t border-sky-200/80 space-y-1.5 text-[11px] leading-relaxed font-semibold text-slate-700 list-disc list-inside">
+            <li><b class="text-slate-900">דוח של מוסד אחד?</b> בחר קודם את <b>האזור והמוסד</b> בתיבות ברירת המחדל למטה — כדי שכל התקלות ישתייכו אוטומטית למוסד הנכון.</li>
+            <li><b class="text-slate-900">הדבקת רשימת תקלות:</b> רשום כל תקלה בשורה נפרדת וממוספרת (<code class="bg-white px-1 rounded border border-sky-200">1.</code>, <code class="bg-white px-1 rounded border border-sky-200">2.</code> או <code class="bg-white px-1 rounded border border-sky-200">-</code>). אם יש כמה מוסדות, כתוב את <b>שם המוסד בשורה נפרדת</b> מעל התקלות שלו.</li>
+            <li><b class="text-slate-900">צילום דוח או PDF:</b> צלם ישר, בתאורה טובה וללא צל — עמוד אחד בכל פעם. אם ה-PDF סרוק כתמונה ללא טקסט, העלה צילום מסך שלו כ"תמונה".</li>
+            <li><b class="text-slate-900">חובת בדיקה לפני אישור:</b> לאחר הסריקה יש לעבור על <b>כל הקריאות שנוצרו</b> (מוסד, תיאור התקלה, תחום ודחיפות) וגם לבדוק בלשונית <b>״🚫 סוננו״</b> שלא הושמטה תקלה אמיתית.</li>
+          </ul>
+        </details>
+
         <!-- Step 1: Report Context (Optional Default Garden/Region + Report Type) -->
         <div class="bg-slate-50 border border-slate-200/90 rounded-2xl p-3 space-y-2.5">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1440,7 +1438,7 @@ NOTIFY pgrst, 'reload schema';</pre>
               <select id="rsDefaultRegion" onchange="onRsDefaultRegionChange()" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">גן ברירת מחדל (אם לא רשום):</label>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">מוסד ברירת מחדל (אם לא רשום):</label>
               <select id="rsDefaultGarden" onchange="reanalyzeReportText()" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"></select>
             </div>
           </div>
@@ -1484,16 +1482,28 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
         </div>
 
-        <!-- Step 2: Live Classification Summary & Tabs -->
+        <!-- Step 2: Live Classification Summary & Mandatory Review -->
         <div id="rsResultsWrapper" class="hidden space-y-3">
+          <!-- Prominent Mandatory Verification Warning Banner -->
+          <div id="rsReviewAlertBanner" class="bg-amber-50 border-2 border-amber-400 rounded-2xl p-3 space-y-1.5 shadow-xs">
+            <div class="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-amber-950">
+              <span class="text-base leading-none">⚠️</span>
+              <span>חובה לעבור על כל הקריאות ולוודא שכל הפרטים נכונים לפני אישור והעלאה!</span>
+            </div>
+            <p class="text-[11px] font-semibold text-amber-900 leading-relaxed">
+              זיהוי אוטומטי עלול לטעות בשם המוסד, בפיצול השורות או בדחיפות. בדוק בכל קריאה את <b>שם המוסד, תיאור התקלה, התחום והדחיפות</b>, והצץ גם בלשונית <b>״🚫 סוננו״</b> לוודא שתקלה אמיתית לא הושמטה.
+            </p>
+            <div id="rsMissingGardenAlert" class="hidden bg-rose-600 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl"></div>
+          </div>
+
           <div class="grid grid-cols-2 gap-2">
             <button type="button" onclick="switchReportResultTab('maint')" id="rstab-maint" class="p-2.5 rounded-xl border-2 border-teal-700 bg-teal-50 text-right transition">
               <div class="text-xs font-extrabold text-teal-950">🛠️ ליקויי תחזוקה לשיבוץ (<span id="rsMaintCount">0</span>)</div>
-              <div class="text-[11px] text-teal-800">יפתחו אוטומטית באזור ובקטגוריה</div>
+              <div class="text-[11px] text-teal-800">עבור על הפרטים לפני העלאה</div>
             </button>
             <button type="button" onclick="switchReportResultTab('ignored')" id="rstab-ignored" class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-right transition">
               <div class="text-xs font-extrabold text-slate-700">🚫 סוננו — לא תחזוקה (<span id="rsIgnoredCount">0</span>)</div>
-              <div class="text-[11px] text-slate-500">תפעול גן / מזון / נהלים (לא יוכנסו)</div>
+              <div class="text-[11px] text-slate-500">תפעול מוסד / מזון / נהלים (לא יוכנסו)</div>
             </button>
           </div>
 
@@ -1503,10 +1513,18 @@ NOTIFY pgrst, 'reload schema';</pre>
           <!-- Filtered-out Non-Maintenance Items List -->
           <div id="rspanel-ignored" class="hidden space-y-2 max-h-72 overflow-y-auto pr-0.5"></div>
 
+          <!-- Mandatory Human Verification Checkbox before Upload -->
+          <label id="rsReviewConfirmBox" class="flex items-start gap-2.5 bg-amber-50 border-2 border-amber-400 rounded-xl p-3 cursor-pointer select-none transition">
+            <input id="rsReviewConfirmCheckbox" type="checkbox" onchange="onRsReviewConfirmChange()" class="mt-0.5 w-5 h-5 accent-teal-700 shrink-0 cursor-pointer" />
+            <span class="text-xs font-extrabold text-amber-950 leading-snug">
+              עברתי על כל הקריאות המסומנות למעלה ובדקתי שכל הפרטים (מוסד, מהות התקלה, תחום ודחיפות) נכונים לפני ההעלאה לאפליקציה.
+            </span>
+          </label>
+
           <!-- Batch Submit Button -->
-          <div class="pt-1 flex flex-col sm:flex-row gap-2">
-            <button type="button" id="rsImportAllBtn" onclick="importScannedMaintenanceItems()" class="flex-1 bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-md transition">
-              ⚡ הכנס הכל אוטומטית למקומות המתאימים
+          <div class="pt-0.5 flex flex-col sm:flex-row gap-2">
+            <button type="button" id="rsImportAllBtn" onclick="importScannedMaintenanceItems()" class="flex-1 bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl cursor-not-allowed transition" disabled>
+              ☑️ אשר בדיקת פרטים למעלה לפני העלאה
             </button>
             <button type="button" onclick="closeReportScannerModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">סגור</button>
           </div>
@@ -1783,6 +1801,17 @@ NOTIFY pgrst, 'reload schema';</pre>
         </div>
       </div>
 
+      <!-- Share App Row inside Menu -->
+      <div class="grid grid-cols-[1fr_auto] gap-2 pt-1 border-t border-slate-100">
+        <button type="button" onclick="shareAppFromMenu()" class="bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white rounded-xl px-3.5 py-2.5 flex items-center justify-center gap-2 text-xs font-extrabold shadow-sm transition">
+          <span>🔗</span>
+          <span>שתף את האפליקציה</span>
+        </button>
+        <button type="button" id="menuCopyAppLinkBtn" onclick="copyAppLinkFromMenu()" title="העתק קישור לאפליקציה" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 rounded-xl px-3 py-2.5 text-xs font-extrabold transition">
+          📋 העתק
+        </button>
+      </div>
+
       <!-- Install PWA Button inside Menu -->
       <button type="button" id="menuInstallAppBtn" onclick="closeAppMenuModal(); handleInstallAppClick();" class="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl px-3.5 py-3 flex items-center justify-center gap-2 text-xs font-extrabold shadow-sm transition">
         <span>📲</span>
@@ -1865,8 +1894,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v18"></script>
-  <script src="app-features.js?v=perach-split-v18"></script>
+  <script src="app-core.js?v=perach-split-v20"></script>
+  <script src="app-features.js?v=perach-split-v20"></script>
 
   <!-- ==================== FLOATING 5-SECOND UNDO TOAST ==================== -->
   <div id="undoToastBar" class="hidden fixed bottom-20 left-4 right-4 z-[60] max-w-lg mx-auto">

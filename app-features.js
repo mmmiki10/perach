@@ -562,6 +562,31 @@ async function handleIncomingUrlParams() {
 // ==================== SAFETY & HEALTH REPORT SCANNER + SMART FILTER ====================
 let scannedReportItems = [];
 let currentReportResultTab = 'maint';
+let rsReviewConfirmed = false;
+
+function resetRsReviewConfirmation() {
+  rsReviewConfirmed = false;
+  const cb = document.getElementById('rsReviewConfirmCheckbox');
+  if (cb) cb.checked = false;
+  updateRsReviewConfirmBoxStyle();
+}
+
+function updateRsReviewConfirmBoxStyle() {
+  const box = document.getElementById('rsReviewConfirmBox');
+  if (!box) return;
+  if (rsReviewConfirmed) {
+    box.className = 'flex items-start gap-2.5 bg-emerald-50 border-2 border-emerald-500 rounded-xl p-3 cursor-pointer select-none transition';
+  } else {
+    box.className = 'flex items-start gap-2.5 bg-amber-50 border-2 border-amber-400 rounded-xl p-3 cursor-pointer select-none transition';
+  }
+}
+
+function onRsReviewConfirmChange() {
+  const cb = document.getElementById('rsReviewConfirmCheckbox');
+  rsReviewConfirmed = Boolean(cb && cb.checked);
+  updateRsReviewConfirmBoxStyle();
+  renderReportScannerResults();
+}
 const loadedExternalScripts = {};
 
 function loadExternalScriptOnce(url) {
@@ -608,6 +633,7 @@ function clearReportScannerText() {
   const ta = document.getElementById('rsRawTextarea');
   if (ta) ta.value = '';
   scannedReportItems = [];
+  resetRsReviewConfirmation();
   document.getElementById('rsResultsWrapper')?.classList.add('hidden');
 }
 
@@ -991,7 +1017,7 @@ function classifyReportFinding(itemText, inheritedCtx, reportTypePref = 'auto') 
     region: finalRegion,
     town: finalTown || 'כללי',
     gardenId: finalGarden ? finalGarden.id : '',
-    gardenLabel: finalGarden ? gardenDisplayTitle(finalGarden) : (gardensList[0] ? gardenDisplayTitle(gardensList[0]) : 'כללי'),
+    gardenLabel: finalGarden ? gardenDisplayTitle(finalGarden) : '',
     assignedTo: getRegionalAssignee(finalRegion),
     sourceLabel
   };
@@ -1000,6 +1026,7 @@ function classifyReportFinding(itemText, inheritedCtx, reportTypePref = 'auto') 
 function reanalyzeReportText() {
   const raw = document.getElementById('rsRawTextarea')?.value || '';
   const resultsWrap = document.getElementById('rsResultsWrapper');
+  resetRsReviewConfirmation();
   if (!raw.trim()) {
     scannedReportItems = [];
     if (resultsWrap) resultsWrap.classList.add('hidden');
@@ -1044,13 +1071,18 @@ function updateScannedItemField(idx, field, value) {
   const item = scannedReportItems[idx];
   if (!item) return;
   if (field === 'gardenId') {
-    const g = gardensList.find(x => x.id === value);
-    if (g) {
-      item.gardenId = g.id;
-      item.gardenLabel = gardenDisplayTitle(g);
-      item.town = g.town;
-      item.region = g.region;
-      item.assignedTo = getRegionalAssignee(g.region);
+    if (!value) {
+      item.gardenId = '';
+      item.gardenLabel = '';
+    } else {
+      const g = gardensList.find(x => x.id === value);
+      if (g) {
+        item.gardenId = g.id;
+        item.gardenLabel = gardenDisplayTitle(g);
+        item.town = g.town;
+        item.region = g.region;
+        item.assignedTo = getRegionalAssignee(g.region);
+      }
     }
   } else {
     item[field] = value;
@@ -1068,7 +1100,6 @@ function promoteIgnoredItemToMaintenance(idx) {
     const ctx = detectKindergartenContextInLine(item.rawText);
     if (ctx && ctx.gardenId) g = gardensList.find(x => x.id === ctx.gardenId);
   }
-  if (!g && gardensList.length) g = gardensList[0];
 
   const reg = (g && g.region) || (defaultRegion !== 'AUTO' ? defaultRegion : (regionsList[0] || 'השומרון'));
   scannedReportItems[idx] = {
@@ -1082,10 +1113,11 @@ function promoteIgnoredItemToMaintenance(idx) {
     region: reg,
     town: (g && g.town) || 'כללי',
     gardenId: g ? g.id : '',
-    gardenLabel: g ? gardenDisplayTitle(g) : 'כללי',
+    gardenLabel: g ? gardenDisplayTitle(g) : '',
     assignedTo: getRegionalAssignee(reg),
     sourceLabel: 'דוח בטיחות / בריאות'
   };
+  resetRsReviewConfirmation();
   renderReportScannerResults();
 }
 
@@ -1096,16 +1128,42 @@ function renderReportScannerResults() {
   document.getElementById('rsMaintCount').textContent = String(maintItems.length);
   document.getElementById('rsIgnoredCount').textContent = String(ignoredItems.length);
 
-  const selectedCount = maintItems.filter(it => it.selected).length;
+  const selectedItems = maintItems.filter(it => it.selected);
+  const selectedCount = selectedItems.length;
+  const missingGardenCount = selectedItems.filter(it => !it.gardenId).length;
+
+  const missingAlert = document.getElementById('rsMissingGardenAlert');
+  if (missingAlert) {
+    if (missingGardenCount > 0) {
+      missingAlert.textContent = `🚨 שים לב: ל-${missingGardenCount} קריאות מסומנות לא זוהה מוסד — חובה לבחור להן מוסד (או לבחור ״מוסד ברירת מחדל״ למעלה) לפני ההעלאה!`;
+      missingAlert.classList.remove('hidden');
+    } else {
+      missingAlert.classList.add('hidden');
+    }
+  }
+
+  const confirmBox = document.getElementById('rsReviewConfirmBox');
+  if (confirmBox) {
+    confirmBox.classList.toggle('hidden', selectedCount === 0);
+  }
+  updateRsReviewConfirmBoxStyle();
+
+  const canSubmit = selectedCount > 0 && missingGardenCount === 0 && rsReviewConfirmed;
   const importBtn = document.getElementById('rsImportAllBtn');
   if (importBtn) {
-    importBtn.textContent = selectedCount > 0
-      ? `⚡ הכנס ${selectedCount} ליקויי תחזוקה למקומות המתאימים`
-      : 'לא נבחרו סעיפים להכנסה';
-    importBtn.disabled = selectedCount === 0;
-    importBtn.className = selectedCount > 0
+    if (selectedCount === 0) {
+      importBtn.textContent = 'לא נבחרו סעיפים להכנסה';
+    } else if (missingGardenCount > 0) {
+      importBtn.textContent = `⚠️ חובה לבחור מוסד ל-${missingGardenCount} קריאות לפני אישור`;
+    } else if (!rsReviewConfirmed) {
+      importBtn.textContent = `☑️ סמן אישור בדיקת פרטים למעלה (${selectedCount} קריאות)`;
+    } else {
+      importBtn.textContent = `✅ אשר והכנס ${selectedCount} קריאות לאפליקציה`;
+    }
+    importBtn.disabled = !canSubmit;
+    importBtn.className = canSubmit
       ? 'flex-1 bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-md transition'
-      : 'flex-1 bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl cursor-not-allowed';
+      : 'flex-1 bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl cursor-not-allowed transition';
   }
 
   const categories = ['אינסטלציה', 'חשמל', 'מיזוג', 'נגרות ואלומיניום', 'מסגרות ובנייה', 'בטיחות וחצר', 'כללי'];
@@ -1118,14 +1176,27 @@ function renderReportScannerResults() {
       </div>
     `;
   } else {
-    maintPanel.innerHTML = maintItems.map(it => `
-      <div class="p-3 rounded-xl border ${it.selected ? 'bg-white border-teal-300 shadow-xs' : 'bg-slate-50 border-slate-200 opacity-60'} space-y-2">
+    maintPanel.innerHTML = maintItems.map((it, numIdx) => {
+      const missingGarden = it.selected && !it.gardenId;
+      const cardCls = !it.selected
+        ? 'bg-slate-50 border-slate-200 opacity-60'
+        : (missingGarden ? 'bg-rose-50/50 border-2 border-rose-400 shadow-xs' : 'bg-white border-teal-300 shadow-xs');
+      const selectCls = missingGarden
+        ? 'bg-rose-50 border-2 border-rose-400 rounded-lg px-2 py-1 text-[11px] font-extrabold text-rose-900'
+        : 'bg-teal-50/70 border border-teal-200 rounded-lg px-2 py-1 text-[11px] font-extrabold text-teal-950';
+
+      return `
+      <div class="p-3 rounded-xl border ${cardCls} space-y-2">
         <div class="flex items-start gap-2">
-          <input type="checkbox" ${it.selected ? 'checked' : ''} onchange="toggleScannedItemChecked(${it._idx})" class="mt-1 w-4 h-4 accent-teal-700 cursor-pointer shrink-0" />
+          <div class="flex flex-col items-center gap-1 shrink-0 pt-0.5">
+            <input type="checkbox" ${it.selected ? 'checked' : ''} onchange="toggleScannedItemChecked(${it._idx})" class="w-4 h-4 accent-teal-700 cursor-pointer" />
+            <span class="text-[10px] font-extrabold text-slate-400">#${numIdx + 1}</span>
+          </div>
           <div class="flex-1 min-w-0 space-y-1.5">
             <input value="${escapeAttr(it.title)}" onchange="updateScannedItemField(${it._idx}, 'title', this.value)" class="w-full bg-slate-50 border border-slate-200 focus:border-teal-600 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-900 outline-none" />
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <select onchange="updateScannedItemField(${it._idx}, 'gardenId', this.value)" class="bg-teal-50/70 border border-teal-200 rounded-lg px-2 py-1 text-[11px] font-extrabold text-teal-950">
+              <select onchange="updateScannedItemField(${it._idx}, 'gardenId', this.value)" class="${selectCls}">
+                <option value="" ${!it.gardenId ? 'selected' : ''}>⚠️ חובה לבחור מוסד...</option>
                 ${gardensList.map(g => `<option value="${escapeAttr(g.id)}" ${it.gardenId === g.id ? 'selected' : ''}>🏫 ${escapeHtml(gardenNameWithAddressText(g))} (${escapeHtml(g.region)})</option>`).join('')}
               </select>
               <select onchange="updateScannedItemField(${it._idx}, 'category', this.value)" class="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800">
@@ -1137,13 +1208,15 @@ function renderReportScannerResults() {
                 <option value="רגילה" ${it.priority === 'רגילה' ? 'selected' : ''}>🟢 רגילה</option>
               </select>
             </div>
-            <div class="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>🗺️ אזור ${escapeHtml(it.region)} • 👷 שיוך אוטומטי: ${escapeHtml(it.assignedTo)}</span>
+            <div class="text-[10px] flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-slate-400">🗺️ אזור ${escapeHtml(it.region)} • 👷 שיוך אוטומטי: ${escapeHtml(it.assignedTo)}</span>
+              ${missingGarden ? '<span class="font-extrabold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">⚠️ לא זוהה מוסד — יש לבחור ידנית</span>' : ''}
             </div>
           </div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   const ignPanel = document.getElementById('rspanel-ignored');
@@ -1171,6 +1244,14 @@ function renderReportScannerResults() {
 async function importScannedMaintenanceItems() {
   const toImport = scannedReportItems.filter(it => it.isMaintenance && it.selected);
   if (!toImport.length) return;
+  if (toImport.some(it => !it.gardenId)) {
+    alert('יש קריאות מסומנות שלא נבחר להן מוסד. נא לבחור מוסד לכל קריאה לפני האישור.');
+    return;
+  }
+  if (!rsReviewConfirmed) {
+    alert('נא לסמן תחילה את תיבת האישור שעברת על כל הפרטים לפני ההעלאה לאפליקציה.');
+    return;
+  }
 
   const doImport = async () => {
     closeReportScannerModal();
@@ -1196,7 +1277,7 @@ async function importScannedMaintenanceItems() {
         created_at: new Date().toISOString()
       };
       regionsTouched.add(item.region);
-      gardensTouched.add(item.gardenLabel);
+      gardensTouched.add(matchedG ? gardenDisplayTitle(matchedG) : (item.gardenLabel || 'כללי'));
       await saveTicket(newObj);
     }
 
@@ -1207,8 +1288,8 @@ async function importScannedMaintenanceItems() {
     const bTitle = document.getElementById('reportScanBannerTitle');
     const bDesc = document.getElementById('reportScanBannerDesc');
     if (banner && bTitle && bDesc) {
-      bTitle.textContent = `✅ נקלטו ${toImport.length} ליקויי תחזוקה ושובצו אוטומטית!`;
-      bDesc.textContent = `אזורים: ${Array.from(regionsTouched).join(', ')} • גנים: ${Array.from(gardensTouched).join(', ')}${ignoredCount > 0 ? ` (סוננו ${ignoredCount} סעיפים שאינם שייכים לתחזוקה)` : ''}`;
+      bTitle.textContent = `✅ נקלטו ${toImport.length} ליקויי תחזוקה ושובצו בהצלחה!`;
+      bDesc.textContent = `אזורים: ${Array.from(regionsTouched).join(', ')} • מוסדות: ${Array.from(gardensTouched).join(', ')}${ignoredCount > 0 ? ` (סוננו ${ignoredCount} סעיפים שאינם שייכים לתחזוקה)` : ''}`;
       banner.classList.remove('hidden');
     }
   };
@@ -3080,10 +3161,6 @@ function selectWorkPriority(pr) {
   });
 }
 
-function getAppBaseUrl() {
-  return window.location.origin + window.location.pathname;
-}
-
 function getStatusIconForWa(status) {
   if (status === 'טופלה') return '✅';
   if (status === 'בטיפול') return '🔧';
@@ -3111,6 +3188,8 @@ function buildWhatsAppSummaryMessage(ticketData) {
   if (ticketData.assigned_to && ticketData.assigned_to !== 'לא משויך') {
     lines.push(`👷 *איש צוות:* ${ticketData.assigned_to}`);
   }
+  lines.push('');
+  lines.push(`🔗 *לפתיחת האפליקציה:* ${getAppBaseUrl()}`);
   return lines.join('\n');
 }
 
@@ -3596,7 +3675,8 @@ function buildMultiTicketsWhatsAppMessage(ticketArray) {
     });
   }
 
-  return lines.join('\n').trim();
+  const body = lines.join('\n').trim();
+  return `${body}\n\n🔗 *לפתיחת האפליקציה:* ${getAppBaseUrl()}`;
 }
 
 function refreshMultiWaMessagePreview(forceReset = false) {
