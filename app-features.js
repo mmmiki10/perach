@@ -2864,26 +2864,34 @@ function getAppBaseUrl() {
   return window.location.origin + window.location.pathname;
 }
 
+function getStatusIconForWa(status) {
+  if (status === 'טופלה') return '✅';
+  if (status === 'בטיפול') return '🔧';
+  if (status === 'ממתין לחלק') return '📦';
+  return '⏳';
+}
+
 function buildWhatsAppSummaryMessage(ticketData) {
   const ctx = resolveTicketContext(ticketData);
   const mats = (ticketData.materials && ticketData.materials.length)
     ? ticketData.materials.join(', ')
-    : 'ללא';
-  const notes = (ticketData.notes || '').trim() || 'בוצע טיפול בהתאם לפנייה';
-  const directUrl = `${getAppBaseUrl()}?ticket=${encodeURIComponent(ticketData.id)}`;
+    : '';
+  const notes = (ticketData.notes || '').trim();
   const instWithAddr = gardenNameWithAddressText(ctx.garden, ticketData.kindergarten, ctx.town);
+  const stIcon = getStatusIconForWa(ticketData.status);
 
-  return [
+  const lines = [
     '*עדכון תחזוקה • עמותת פרח* 🛠️',
-    `🏫 *מוסד:* ${instWithAddr}`,
-    `🗺️ *אזור:* ${ctx.region}`,
+    `🏫 *מוסד:* ${instWithAddr}${ctx.region ? ` (${ctx.region})` : ''}`,
     `🔧 *תקלה:* ${ticketData.title}`,
-    `📌 *סטטוס:* ${ticketData.status}`,
-    `🔩 *חומרים/חלקים:* ${mats}`,
-    `📝 *פירוט ביצוע:* ${notes}`,
-    `👷 *איש צוות:* ${ticketData.assigned_to || 'צוות תחזוקה'}`,
-    `🔗 *פתיחה ישירה באפליקציה:* ${directUrl}`
-  ].join('\n');
+    `${stIcon} *סטטוס:* ${ticketData.status}`
+  ];
+  if (notes) lines.push(`📝 *סיכום ביצוע:* ${notes}`);
+  if (mats) lines.push(`🔩 *חומרים:* ${mats}`);
+  if (ticketData.assigned_to && ticketData.assigned_to !== 'לא משויך') {
+    lines.push(`👷 *איש צוות:* ${ticketData.assigned_to}`);
+  }
+  return lines.join('\n');
 }
 
 function shareActiveTicketWhatsApp() {
@@ -3273,27 +3281,100 @@ function buildMultiTicketsWhatsAppMessage(ticketArray) {
     return buildWhatsAppSummaryMessage(ticketArray[0]);
   }
 
-  const todayStr = new Date().toLocaleDateString('he-IL');
-  const lines = [
-    `*דיווח סטטוס תחזוקה מרוכז (${ticketArray.length} קריאות) • עמותת פרח* 🛠️`,
-    `📅 *תאריך:* ${todayStr}`,
-    ''
-  ];
-
-  ticketArray.forEach((t, idx) => {
+  const enriched = ticketArray.map(t => {
     const ctx = resolveTicketContext(t);
     const instWithAddr = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
+    return {
+      t,
+      ctx,
+      instWithAddr,
+      instKey: (ctx.garden && ctx.garden.id) ? ctx.garden.id : instWithAddr,
+      region: ctx.region || '',
+      status: t.status || 'פתוחה',
+      assignee: (t.assigned_to && t.assigned_to !== 'לא משויך') ? t.assigned_to : ''
+    };
+  });
+
+  // Detect shared fields so we display them ONCE in the header instead of repeating per ticket
+  const uniqueInstKeys = Array.from(new Set(enriched.map(e => e.instKey)));
+  const uniqueRegions = Array.from(new Set(enriched.map(e => e.region).filter(Boolean)));
+  const uniqueStatuses = Array.from(new Set(enriched.map(e => e.status)));
+  const uniqueAssignees = Array.from(new Set(enriched.map(e => e.assignee).filter(Boolean)));
+
+  const singleInst = uniqueInstKeys.length === 1 ? enriched[0] : null;
+  const singleRegion = uniqueRegions.length === 1 ? uniqueRegions[0] : '';
+  const singleStatus = uniqueStatuses.length === 1 ? uniqueStatuses[0] : '';
+  const singleAssignee = (uniqueAssignees.length === 1 && enriched.every(e => e.assignee === uniqueAssignees[0]))
+    ? uniqueAssignees[0]
+    : '';
+
+  const todayStr = new Date().toLocaleDateString('he-IL');
+  const lines = [
+    `*סיכום תחזוקה • עמותת פרח* 🛠️`
+  ];
+
+  if (singleInst) {
+    lines.push(`🏫 *מוסד:* ${singleInst.instWithAddr}${singleRegion ? ` (${singleRegion})` : ''}`);
+  } else if (singleRegion) {
+    lines.push(`🗺️ *אזור:* ${singleRegion}`);
+  }
+
+  const metaParts = [`📅 ${todayStr}`];
+  if (singleAssignee) metaParts.push(`👷 ${singleAssignee}`);
+  lines.push(metaParts.join(' | '));
+
+  if (singleStatus) {
+    const stIcon = getStatusIconForWa(singleStatus);
+    const sharedStatusLabel = singleStatus === 'טופלה'
+      ? `כולן טופלו (${enriched.length} קריאות)`
+      : `${singleStatus} (${enriched.length} קריאות)`;
+    lines.push(`${stIcon} *סטטוס:* ${sharedStatusLabel}`);
+  } else {
+    lines.push(`📋 *סה״כ:* ${enriched.length} קריאות`);
+  }
+
+  lines.push('');
+
+  const appendTicketLines = (item, num) => {
+    const { t, status, assignee } = item;
     const mats = (t.materials && t.materials.length) ? t.materials.join(', ') : '';
     const notes = (t.notes || '').trim();
 
-    lines.push(`${idx + 1}. 🏫 *${instWithAddr}* (${ctx.region})`);
-    lines.push(`   🔧 *תקלה:* ${t.title} [${t.id}]`);
-    lines.push(`   📌 *סטטוס:* ${t.status} | *דחיפות:* ${t.priority || 'רגילה'}`);
-    if (mats) lines.push(`   🔩 *חומרים/חלקים:* ${mats}`);
-    if (notes) lines.push(`   📝 *סיכום ביצוע:* ${notes}`);
-    lines.push(`   👷 *איש צוות:* ${t.assigned_to || 'צוות תחזוקה'}`);
-    lines.push('');
-  });
+    const inlineTags = [];
+    if (!singleStatus) {
+      inlineTags.push(`${getStatusIconForWa(status)} ${status}`);
+    }
+    if (status !== 'טופלה' && t.priority === 'דחופה') {
+      inlineTags.push('🔴 דחופה');
+    }
+    if (!singleAssignee && assignee) {
+      inlineTags.push(`👷 ${assignee}`);
+    }
+
+    const tagSuffix = inlineTags.length ? ` (${inlineTags.join(' • ')})` : '';
+    lines.push(`${num}. *${t.title}*${tagSuffix}`);
+    if (notes) lines.push(`   ← ${notes}`);
+    if (mats) lines.push(`   🔩 חומרים: ${mats}`);
+  };
+
+  if (singleInst) {
+    enriched.forEach((item, idx) => appendTicketLines(item, idx + 1));
+  } else {
+    // Group by institution so institution header appears only once per group
+    const byInst = new Map();
+    enriched.forEach(item => {
+      if (!byInst.has(item.instKey)) byInst.set(item.instKey, []);
+      byInst.get(item.instKey).push(item);
+    });
+
+    byInst.forEach(group => {
+      const first = group[0];
+      const regSuffix = (!singleRegion && first.region) ? ` (${first.region})` : '';
+      lines.push(`🏫 *${first.instWithAddr}*${regSuffix}`);
+      group.forEach((item, idx) => appendTicketLines(item, idx + 1));
+      lines.push('');
+    });
+  }
 
   return lines.join('\n').trim();
 }
