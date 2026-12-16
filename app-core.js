@@ -829,7 +829,7 @@ function lockEditMode() {
     sessionStorage.removeItem(SESSION_AUTH_KEY);
     sessionStorage.removeItem(SESSION_EDIT_MODE_KEY);
   } catch (e) {}
-  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal'].forEach(id => {
+  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
@@ -1117,6 +1117,50 @@ function gardenDisplayTitle(g) {
   return stripTownSuffix(g.name, g.town) || g.name;
 }
 
+function formatGardenAddressInline(gardenObj, fallbackTown = '') {
+  const addr = String((gardenObj && gardenObj.address) || '').trim();
+  const town = String((gardenObj && gardenObj.town) || fallbackTown || '').trim();
+  const cleanTown = (town && town !== 'כללי' && town !== 'ללא יישוב') ? town : '';
+  if (addr) {
+    if (addr.startsWith('http://') || addr.startsWith('https://')) {
+      return cleanTown ? `${cleanTown} • קישור ניווט` : 'קישור ניווט';
+    }
+    if (cleanTown && !addr.includes(cleanTown)) {
+      return `${addr}, ${cleanTown}`;
+    }
+    return addr;
+  }
+  if (gardenObj && typeof gardenObj.lat === 'number' && typeof gardenObj.lng === 'number') {
+    const coords = `${gardenObj.lat.toFixed(4)}, ${gardenObj.lng.toFixed(4)}`;
+    return cleanTown ? `${cleanTown} • ${coords}` : coords;
+  }
+  return cleanTown ? `${cleanTown} (ללא כתובת רחוב)` : 'ללא כתובת';
+}
+
+function gardenNameWithAddressText(gardenObj, fallbackLabel = '', fallbackTown = '') {
+  const town = (gardenObj && gardenObj.town) || fallbackTown || '';
+  const name = gardenObj
+    ? gardenDisplayTitle(gardenObj)
+    : (stripTownSuffix(fallbackLabel, town) || String(fallbackLabel || '').trim());
+  const addrText = formatGardenAddressInline(gardenObj, town);
+  if (!name) return addrText;
+  return `${name} • ${addrText}`;
+}
+
+function gardenAddressBadgeHtml(gardenObj, fallbackTown = '') {
+  const hasRealAddress = Boolean(
+    gardenObj && (
+      (gardenObj.address && String(gardenObj.address).trim()) ||
+      (typeof gardenObj.lat === 'number' && typeof gardenObj.lng === 'number')
+    )
+  );
+  const addrText = formatGardenAddressInline(gardenObj, fallbackTown);
+  const cls = hasRealAddress
+    ? 'inline-flex items-center text-[11px] font-bold text-sky-800 bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded-md'
+    : 'inline-flex items-center text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md';
+  return `<span class="${cls}">📍 ${escapeHtml(addrText)}</span>`;
+}
+
 function normalizeAddressForCompare(addr, town = '') {
   let a = String(addr || '').trim().toLowerCase();
   const t = String(town || '').trim().toLowerCase();
@@ -1161,9 +1205,20 @@ function findMatchingGardensForMerge(excludeId, candidateName, candidateTown, ca
 
 function findGardenRecord(kindergartenLabel, fallbackTown = '') {
   const clean = String(kindergartenLabel || '').trim();
-  let found = gardensList.find(g => g.name === clean || gardenDisplayTitle(g) === clean);
-  if (!found && clean) {
-    found = gardensList.find(g => clean.startsWith(g.name) && (!fallbackTown || g.town === fallbackTown));
+  const cleanTown = String(fallbackTown || '').trim();
+  if (!clean) return null;
+  let found = null;
+  if (cleanTown) {
+    found = gardensList.find(g => (g.name === clean || gardenDisplayTitle(g) === clean) && g.town === cleanTown);
+  }
+  if (!found) {
+    found = gardensList.find(g => gardenNameWithAddressText(g) === clean);
+  }
+  if (!found) {
+    found = gardensList.find(g => g.name === clean || gardenDisplayTitle(g) === clean);
+  }
+  if (!found) {
+    found = gardensList.find(g => clean.startsWith(g.name) && (!cleanTown || g.town === cleanTown));
   }
   return found || null;
 }
@@ -1275,7 +1330,7 @@ function buildNavigationInfo(gardenObj, fallbackLabel, fallbackTown) {
 }
 
 function isAnyModalOpen() {
-  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal'];
+  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal'];
   return modalIds.some(id => {
     const el = document.getElementById(id);
     return el && !el.classList.contains('hidden');
@@ -1593,9 +1648,10 @@ function buildUrgentTeamLeadMessage(ticketObj) {
   const ctx = resolveTicketContext(ticketObj);
   const leadName = teamLeadAlertConfig.name || 'ראש צוות';
   const nav = buildNavigationInfo(ctx.garden, ticketObj.kindergarten, ctx.town);
+  const instWithAddr = gardenNameWithAddressText(ctx.garden, ticketObj.kindergarten, ctx.town);
   const lines = [
     `🚨 *התראת קריאה דחופה ל${leadName} • עמותת פרח*`,
-    `🏫 *גן:* ${ticketObj.kindergarten} (${ctx.town} • ${ctx.region})`,
+    `🏫 *מוסד:* ${instWithAddr} (${ctx.region})`,
     `🔧 *תקלה:* ${ticketObj.title}`,
     `👷 *משויך:* ${ticketObj.assigned_to || 'לא משויך'}`
   ];
@@ -1633,8 +1689,9 @@ function dispatchUrgentTicketAlert(ticketObj, options = {}) {
   const descEl = document.getElementById('urgentLeadAlertDesc');
   const waBtn = document.getElementById('urgentLeadWhatsAppBtn');
 
+  const instWithAddr = gardenNameWithAddressText(ctx.garden, ticketObj.kindergarten, ctx.town);
   if (titleEl) titleEl.textContent = `🚨 קריאה דחופה נכנסה — נשלחה התראה ל${leadName}!`;
-  if (descEl) descEl.textContent = `🏫 ${ticketObj.kindergarten} (${ctx.town} • ${ctx.region}) • ${ticketObj.title}`;
+  if (descEl) descEl.textContent = `🏫 ${instWithAddr} (${ctx.region}) • ${ticketObj.title}`;
   if (waBtn) {
     waBtn.onclick = () => openUrgentWhatsAppForTicket(ticketObj.id);
   }
@@ -1645,7 +1702,7 @@ function dispatchUrgentTicketAlert(ticketObj, options = {}) {
   try {
     if ('Notification' in window && Notification.permission === 'granted') {
       new Notification(`🚨 קריאה דחופה ל${leadName}`, {
-        body: `${ticketObj.kindergarten} (${ctx.town}) — ${ticketObj.title}`,
+        body: `${instWithAddr} — ${ticketObj.title}`,
         tag: `urgent-ticket-${ticketObj.id}`
       });
     }
@@ -1910,8 +1967,8 @@ function populateNewTicketGardens(preferredGardenId = null) {
   const listToUse = filteredGardens.length ? filteredGardens : gardensList;
 
   ntGardenSel.innerHTML = listToUse.map(g =>
-    `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenDisplayTitle(g))}</option>`
-  ).join('') + `<option value="__CUSTOM__">+ הקלד שם גן אחר...</option>`;
+    `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`
+  ).join('') + `<option value="__CUSTOM__">+ הקלד שם מוסד אחר...</option>`;
 
   if (preferredGardenId && listToUse.some(g => g.id === preferredGardenId)) {
     ntGardenSel.value = preferredGardenId;
@@ -2066,7 +2123,10 @@ function renderShoppingList() {
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="text-[11px] font-extrabold text-purple-800 bg-purple-100 px-2 py-0.5 rounded">${escapeHtml(ctx.region)} • ${escapeHtml(ctx.town)}</span>
-            <h4 class="text-sm font-extrabold text-slate-900 mt-1">🏫 ${escapeHtml(t.kindergarten)}</h4>
+            <div class="flex items-center gap-1.5 flex-wrap mt-1">
+              <h4 class="text-sm font-extrabold text-slate-900">🏫 ${escapeHtml(stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten)}</h4>
+              ${gardenAddressBadgeHtml(ctx.garden, ctx.town)}
+            </div>
             <p class="text-xs font-bold text-slate-700">${escapeHtml(t.title)}</p>
           </div>
           <span class="text-[11px] font-extrabold text-slate-500">${escapeHtml(t.id)}</span>
@@ -2108,7 +2168,7 @@ function copyShoppingListWhatsApp() {
     const parts = (t.materials && t.materials.length)
       ? t.materials.map(m => m.replace(/^חסר:\s*/, '')).join(', ')
       : (t.description || t.title);
-    lines.push(`${idx + 1}. *${t.kindergarten}* (${ctx.town}): ${parts} — [${t.title}]`);
+    lines.push(`${idx + 1}. *${gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town)}*: ${parts} — [${t.title}]`);
   });
 
   const text = lines.join('\n');
@@ -2232,10 +2292,8 @@ function renderDirectoryLists() {
         <div class="min-w-0">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-[10px] font-extrabold bg-teal-50 text-teal-800 px-1.5 py-0.5 rounded">${escapeHtml(g.region)}</span>
-            <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(gardenDisplayTitle(g))}</span>
-          </div>
-          <div class="text-[11px] mt-0.5 ${hasAddr ? 'text-sky-700 font-semibold' : 'text-amber-600 font-medium'}">
-            ${hasAddr ? ('📌 ' + escapeHtml(g.address || `${g.lat.toFixed(4)}, ${g.lng.toFixed(4)}`)) : '⚠️ טרם הוגדרה כתובת לניווט'}
+            <span class="text-xs font-extrabold text-slate-900">${escapeHtml(gardenDisplayTitle(g))}</span>
+            ${gardenAddressBadgeHtml(g, g.town)}
           </div>
         </div>
         <div class="flex items-center gap-1 shrink-0">
@@ -2537,7 +2595,7 @@ function openAddressModal(gardenId, fallbackKindergarten = '', fallbackTown = ''
   regSel.innerHTML = regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
   regSel.value = g.region || regions[0];
 
-  document.getElementById('amGardenName').textContent = gardenDisplayTitle(g);
+  document.getElementById('amGardenName').textContent = gardenNameWithAddressText(g);
   document.getElementById('amNameInput').value = stripTownSuffix(g.name, g.town) || g.name || '';
   document.getElementById('amTownInput').value = g.town || '';
   document.getElementById('amAddressInput').value = g.address || '';
@@ -2740,7 +2798,7 @@ async function saveAddressModal() {
 
   if (activeWorkTicketId) {
     const nav = buildNavigationInfo(finalSavedGarden, unifiedKindergartenTitle, unifiedTown);
-    document.getElementById('wmGarden').textContent = unifiedKindergartenTitle;
+    document.getElementById('wmGarden').textContent = gardenNameWithAddressText(finalSavedGarden, unifiedKindergartenTitle, unifiedTown);
     document.getElementById('wmAddressText').textContent = nav.label;
     document.getElementById('wmWazeLink').href = nav.wazeUrl;
     document.getElementById('wmRegionBadge').textContent = finalSavedGarden.region;

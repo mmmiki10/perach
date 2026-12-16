@@ -266,8 +266,8 @@ function analyzeWhatsAppText() {
   prevReg.textContent = parsed.region || '—';
   prevTown.textContent = parsed.town || 'לא צוין יישוב';
   prevGarden.textContent = parsed.garden
-    ? gardenDisplayTitle(parsed.garden)
-    : (parsed.customGardenName ? `${parsed.customGardenName} (גן חדש)` : 'לא זוהה שם גן — ייבחר בטופס');
+    ? gardenNameWithAddressText(parsed.garden)
+    : (parsed.customGardenName ? `${parsed.customGardenName} (מוסד חדש)` : 'לא זוהה שם מוסד — ייבחר בטופס');
   prevCatPrio.textContent = `${parsed.category} • ${parsed.priority}`;
   prevAssignee.textContent = parsed.assignedTo || '—';
   prevTitle.textContent = parsed.title || '—';
@@ -375,7 +375,7 @@ async function createTicketDirectlyFromParsed(parsed, showBanner = true) {
     const bDesc = document.getElementById('waAutoBannerDesc');
     if (banner && bTitle && bDesc) {
       bTitle.textContent = `✅ נקלטה קריאה מווצאפ ושובצה באזור ${parsed.region}!`;
-      bDesc.textContent = `${gardenLabel} • ${newObj.title} (שויך ל-${newObj.assigned_to})`;
+      bDesc.textContent = `${gardenNameWithAddressText(parsed.garden, gardenLabel, parsed.town)} • ${newObj.title} (שויך ל-${newObj.assigned_to})`;
       banner.classList.remove('hidden');
     }
   }
@@ -420,7 +420,7 @@ function populateWaLinkGardens() {
   const gSel = document.getElementById('waLinkGardenSelect');
   if (!gSel) return;
   const list = regVal === 'ALL' ? gardensList : gardensList.filter(g => g.region === regVal);
-  gSel.innerHTML = list.map(g => `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenDisplayTitle(g))}</option>`).join('');
+  gSel.innerHTML = list.map(g => `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('');
   updateWaGeneratedLinkPreview();
 }
 
@@ -438,10 +438,10 @@ function updateWaGeneratedLinkPreview() {
 function sendGardenDirectWhatsAppById(gardenId) {
   const g = gardensList.find(x => x.id === gardenId);
   const url = buildGardenDirectReportUrl(gardenId);
-  const label = g ? gardenDisplayTitle(g) : 'הגן';
+  const label = g ? gardenNameWithAddressText(g) : 'המוסד';
   const msg = [
     `*קישור ישיר לפתיחת קריאת תחזוקה • עמותת פרח* 🛠️`,
-    `🏫 *גן:* ${label}`,
+    `🏫 *מוסד:* ${label}`,
     `לדיווח מהיר על תקלה יש ללחוץ על הקישור הבא:`,
     url
   ].join('\n');
@@ -587,7 +587,7 @@ function onRsDefaultRegionChange(shouldReanalyze = true) {
   if (!gSel) return;
   const list = regVal === 'AUTO' ? gardensList : gardensList.filter(g => g.region === regVal);
   gSel.innerHTML = `<option value="AUTO">זיהוי אוטומטי מהדוח</option>` +
-    list.map(g => `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenDisplayTitle(g))}</option>`).join('');
+    list.map(g => `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('');
   if (shouldReanalyze) reanalyzeReportText();
 }
 
@@ -1113,7 +1113,7 @@ function renderReportScannerResults() {
             <input value="${escapeAttr(it.title)}" onchange="updateScannedItemField(${it._idx}, 'title', this.value)" class="w-full bg-slate-50 border border-slate-200 focus:border-teal-600 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-900 outline-none" />
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
               <select onchange="updateScannedItemField(${it._idx}, 'gardenId', this.value)" class="bg-teal-50/70 border border-teal-200 rounded-lg px-2 py-1 text-[11px] font-extrabold text-teal-950">
-                ${gardensList.map(g => `<option value="${escapeAttr(g.id)}" ${it.gardenId === g.id ? 'selected' : ''}>🏫 ${escapeHtml(gardenDisplayTitle(g))} (${escapeHtml(g.region)})</option>`).join('')}
+                ${gardensList.map(g => `<option value="${escapeAttr(g.id)}" ${it.gardenId === g.id ? 'selected' : ''}>🏫 ${escapeHtml(gardenNameWithAddressText(g))} (${escapeHtml(g.region)})</option>`).join('')}
               </select>
               <select onchange="updateScannedItemField(${it._idx}, 'category', this.value)" class="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800">
                 ${categories.map(c => `<option value="${escapeAttr(c)}" ${it.category === c ? 'selected' : ''}>🔧 ${escapeHtml(c)}</option>`).join('')}
@@ -1385,7 +1385,7 @@ function renderTeacherView() {
     if (regFilter !== 'ALL' && g.region !== regFilter) return false;
     if (townFilter !== 'ALL' && g.town !== townFilter) return false;
     if (q) {
-      const hay = `${g.name || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase();
+      const hay = `${g.name || ''} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1449,6 +1449,7 @@ function renderTeacherView() {
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="text-sm sm:text-base font-extrabold text-slate-900">🏫 ${escapeHtml(label)}</span>
+                  ${gardenAddressBadgeHtml(g, g.town)}
                   ${openForGarden.length > 0
                     ? `<span class="text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-full">${openForGarden.length} קריאות פתוחות</span>`
                     : `<span class="text-[11px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">אין קריאות פתוחות</span>`
@@ -1470,7 +1471,10 @@ function renderTeacherView() {
                       ${ot.photo_before ? `<img onclick="openLightbox('${ot.photo_before}')" src="${ot.photo_before}" class="w-7 h-7 shrink-0 object-cover rounded-md border border-slate-300 cursor-pointer" title="צפה בתמונת התקלה" />` : ''}
                       <span class="font-bold text-slate-800 truncate">• ${escapeHtml(ot.title)}</span>
                     </div>
-                    ${statusBadge(ot.status)}
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="openTransferTicketModal('${ot.id}')" title="העבר קריאה למוסד אחר" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
+                      ${statusBadge(ot.status)}
+                    </div>
                   </div>
                 `).join('')}
               </div>
@@ -1795,12 +1799,13 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                     <div>
                       <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="text-base font-extrabold text-slate-900">🏫 ${escapeHtml(gNode.label)}</span>
-                        <span class="text-[11px] font-extrabold bg-teal-100 text-teal-900 px-2 py-0.5 rounded-full">${sortedTickets.length} קריאות בגן</span>
+                        ${gardenAddressBadgeHtml(gNode.garden, gNode.town)}
+                        <span class="text-[11px] font-extrabold bg-teal-100 text-teal-900 px-2 py-0.5 rounded-full">${sortedTickets.length} קריאות</span>
                         ${hasUrgent ? `<span class="text-[11px] font-extrabold bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">🔴 כולל קריאה דחופה</span>` : ''}
                       </div>
-                      <div class="text-xs mt-1 ${nav.hasExact ? 'text-sky-800 font-semibold' : 'text-amber-700 font-bold'}">
-                        ${escapeHtml(nav.label)}
-                      </div>
+                      ${(gNode.garden && typeof gNode.garden.lat === 'number' && typeof gNode.garden.lng === 'number') ? `
+                        <div class="text-[11px] mt-1 text-sky-800 font-semibold">${escapeHtml(nav.label)}</div>
+                      ` : ''}
                     </div>
                     ${isManagerMode() ? `
                       <button type="button" onclick="openAddressModal('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}')" class="shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-slate-200">
@@ -1809,19 +1814,23 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                     ` : ''}
                   </div>
 
-                  <div class="grid ${isManagerMode() ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5">
-                    <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-900 font-extrabold text-xs py-2 px-2 rounded-xl flex items-center justify-center gap-1 border border-sky-200 transition">
+                  <div class="grid ${isManagerMode() ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5">
+                    <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-sky-200 transition">
                       <span>🧭</span>
                       <span>Waze</span>
                     </a>
-                    <a href="${nav.mapsUrl}" target="_blank" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-extrabold text-xs py-2 px-2 rounded-xl flex items-center justify-center gap-1 border border-indigo-200 transition">
+                    <a href="${nav.mapsUrl}" target="_blank" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-indigo-200 transition">
                       <span>🗺️</span>
                       <span>Maps</span>
                     </a>
+                    <button type="button" onclick="openMultiWhatsAppReportForGarden('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-emerald-200 transition" title="שלח דיווח וואטסאפ על כל הקריאות של מוסד זה">
+                      <span>💬</span>
+                      <span>דווח מוסד</span>
+                    </button>
                     ${isManagerMode() ? `
-                      <button type="button" onclick="openNewTicketForGarden('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}', '${escapeAttr(gNode.region)}')" class="bg-teal-50 hover:bg-teal-100 text-teal-900 font-extrabold text-xs py-2 px-2 rounded-xl flex items-center justify-center gap-1 border border-teal-200 transition">
+                      <button type="button" onclick="openNewTicketForGarden('${escapeAttr(gardenIdForEdit)}', '${escapeAttr(gNode.label)}', '${escapeAttr(gNode.town)}', '${escapeAttr(gNode.region)}')" class="bg-teal-50 hover:bg-teal-100 text-teal-900 font-extrabold text-xs py-2 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-teal-200 transition">
                         <span>+</span>
-                        <span>קריאה לגן</span>
+                        <span>קריאה</span>
                       </button>
                     ` : ''}
                   </div>
@@ -1891,7 +1900,10 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
 
                         <div class="flex items-start justify-between gap-1.5 mt-1.5">
                           <p class="text-sm font-extrabold text-slate-900">${escapeHtml(t.title)}</p>
-                          ${isManagerMode() ? `<button type="button" onclick="openWorkModalFocusTitle('${t.id}')" title="ערוך שם קריאה" class="shrink-0 bg-white hover:bg-teal-50 text-teal-800 border border-slate-300 hover:border-teal-400 text-[11px] font-bold px-2 py-0.5 rounded-lg transition">✏️ שם</button>` : ''}
+                          <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" onclick="openTransferTicketModal('${t.id}')" title="העבר קריאה למוסד אחר" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
+                            ${isManagerMode() ? `<button type="button" onclick="openWorkModalFocusTitle('${t.id}')" title="ערוך שם קריאה" class="bg-white hover:bg-teal-50 text-teal-800 border border-slate-300 hover:border-teal-400 text-[11px] font-bold px-2 py-0.5 rounded-lg transition">✏️ שם</button>` : ''}
+                          </div>
                         </div>
                         ${t.description ? `<p class="text-xs text-slate-600 mt-0.5">${escapeHtml(t.description)}</p>` : ''}
                         ${t.notes ? `<div class="mt-1.5 text-[11px] bg-emerald-50 text-emerald-900 p-2 rounded-lg border border-emerald-200"><strong>סיכום ביצוע:</strong> ${escapeHtml(t.notes)}</div>` : ''}
@@ -1925,6 +1937,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                     <div class="min-w-0">
                       <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="text-sm font-extrabold text-slate-800">🏫 ${escapeHtml(gNode.label)}</span>
+                        ${gardenAddressBadgeHtml(gNode.garden, gNode.town)}
                         <span class="text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">0 פתוחות</span>
                       </div>
                       <div class="text-[11px] text-slate-500 mt-0.5 truncate">
@@ -2012,15 +2025,23 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
               <span class="text-xs font-bold text-slate-500">${escapeHtml(ctx.region)} • ${escapeHtml(ctx.town)} • ${escapeHtml(t.category || 'כללי')}</span>
               ${priorityBadge(t.priority)}
             </div>
-            <h3 class="text-base font-extrabold text-slate-900 mt-1">${escapeHtml(stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten)}</h3>
-            <div class="text-[11px] mt-0.5 ${nav.hasExact ? 'text-sky-800 font-semibold' : 'text-amber-700 font-bold'}">${escapeHtml(nav.label)}</div>
+            <div class="flex items-center gap-1.5 flex-wrap mt-1">
+              <h3 class="text-base font-extrabold text-slate-900">🏫 ${escapeHtml(stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten)}</h3>
+              ${gardenAddressBadgeHtml(ctx.garden, ctx.town)}
+            </div>
+            ${(ctx.garden && typeof ctx.garden.lat === 'number' && typeof ctx.garden.lng === 'number') ? `
+              <div class="text-[11px] mt-0.5 text-sky-800 font-semibold">${escapeHtml(nav.label)}</div>
+            ` : ''}
           </div>
           ${statusBadge(t.status)}
         </div>
 
         <div class="flex items-start justify-between gap-1.5 mt-2">
           <p class="text-sm font-bold text-slate-800">${escapeHtml(t.title)}</p>
-          ${isManagerMode() ? `<button type="button" onclick="openWorkModalFocusTitle('${t.id}')" title="ערוך שם קריאה" class="shrink-0 bg-slate-50 hover:bg-teal-50 text-teal-800 border border-slate-300 hover:border-teal-400 text-[11px] font-bold px-2 py-0.5 rounded-lg transition">✏️ שם</button>` : ''}
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="openTransferTicketModal('${t.id}')" title="העבר קריאה למוסד אחר" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
+            ${isManagerMode() ? `<button type="button" onclick="openWorkModalFocusTitle('${t.id}')" title="ערוך שם קריאה" class="bg-slate-50 hover:bg-teal-50 text-teal-800 border border-slate-300 hover:border-teal-400 text-[11px] font-bold px-2 py-0.5 rounded-lg transition">✏️ שם</button>` : ''}
+          </div>
         </div>
         ${t.description ? `<p class="text-xs text-slate-500 mt-1">${escapeHtml(t.description)}</p>` : ''}
         ${t.notes ? `<div class="mt-2 text-xs bg-emerald-50 text-emerald-900 p-2 rounded-lg border border-emerald-200"><strong>סיכום ביצוע:</strong> ${escapeHtml(t.notes)}</div>` : ''}
@@ -2098,6 +2119,7 @@ function renderTechView() {
     filtered = filtered.filter(t => {
       const ctx = resolveTicketContext(t);
       return (t.kindergarten || '').toLowerCase().includes(q) ||
+        (ctx.address || '').toLowerCase().includes(q) ||
         (t.title || '').toLowerCase().includes(q) ||
         (ctx.town || '').toLowerCase().includes(q) ||
         (ctx.region || '').toLowerCase().includes(q);
@@ -2140,6 +2162,7 @@ function renderLeadView() {
     filtered = filtered.filter(t => {
       const ctx = resolveTicketContext(t);
       return (t.kindergarten || '').toLowerCase().includes(q) ||
+        (ctx.address || '').toLowerCase().includes(q) ||
         (t.title || '').toLowerCase().includes(q) ||
         (ctx.town || '').toLowerCase().includes(q) ||
         (ctx.region || '').toLowerCase().includes(q);
@@ -2507,7 +2530,7 @@ function openWorkModal(ticketId) {
 
   document.getElementById('wmId').textContent = t.id;
   document.getElementById('wmRegionBadge').textContent = ctx.region;
-  document.getElementById('wmGarden').textContent = t.kindergarten;
+  document.getElementById('wmGarden').textContent = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
   document.getElementById('wmAddressText').textContent = nav.label;
   document.getElementById('wmWazeLink').href = nav.wazeUrl;
   document.getElementById('wmTitle').textContent = t.title;
@@ -2626,10 +2649,12 @@ function buildWhatsAppSummaryMessage(ticketData) {
     : 'ללא';
   const notes = (ticketData.notes || '').trim() || 'בוצע טיפול בהתאם לפנייה';
   const directUrl = `${getAppBaseUrl()}?ticket=${encodeURIComponent(ticketData.id)}`;
+  const instWithAddr = gardenNameWithAddressText(ctx.garden, ticketData.kindergarten, ctx.town);
 
   return [
     '*עדכון תחזוקה • עמותת פרח* 🛠️',
-    `🏫 *גן:* ${ticketData.kindergarten} (${ctx.town})`,
+    `🏫 *מוסד:* ${instWithAddr}`,
+    `🗺️ *אזור:* ${ctx.region}`,
     `🔧 *תקלה:* ${ticketData.title}`,
     `📌 *סטטוס:* ${ticketData.status}`,
     `🔩 *חומרים/חלקים:* ${mats}`,
@@ -2653,15 +2678,428 @@ function shareActiveTicketWhatsApp() {
     materials: workDraftMaterials,
     notes: document.getElementById('wmNotes').value.trim()
   };
-  const msg = buildWhatsAppSummaryMessage(draftTicket);
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  openMultiWhatsAppReportModal([t.id], draftTicket);
 }
 
 function shareTicketWhatsAppById(ticketId) {
   const t = tickets.find(x => x.id === ticketId);
   if (!t) return;
-  const msg = buildWhatsAppSummaryMessage(t);
+  openMultiWhatsAppReportModal([ticketId]);
+}
+
+// ==================== TRANSFER TICKET TO ANOTHER INSTITUTION (ALL ROLES) ====================
+let activeTransferTicketId = null;
+let selectedTransferGardenId = null;
+
+function openTransferTicketModal(ticketId) {
+  const t = tickets.find(x => x.id === ticketId);
+  if (!t) return;
+
+  activeTransferTicketId = ticketId;
+  const ctx = resolveTicketContext(t);
+  selectedTransferGardenId = ctx.garden ? ctx.garden.id : null;
+
+  const idEl = document.getElementById('ttTicketId');
+  const curEl = document.getElementById('ttCurrentGarden');
+  const titleEl = document.getElementById('ttTicketTitle');
+  const regSel = document.getElementById('ttRegionFilter');
+  const searchInp = document.getElementById('ttSearchInput');
+  const assigneeCb = document.getElementById('ttUpdateAssigneeCheckbox');
+
+  if (idEl) idEl.textContent = t.id;
+  if (curEl) curEl.textContent = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
+  if (titleEl) titleEl.textContent = t.title;
+  if (searchInp) searchInp.value = '';
+  if (assigneeCb) assigneeCb.checked = false;
+
+  if (regSel) {
+    const regions = getAllRegions();
+    regSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+      regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    regSel.value = 'ALL';
+  }
+
+  renderTransferGardensList();
+  document.getElementById('transferTicketModal').classList.remove('hidden');
+  setTimeout(() => { if (searchInp) searchInp.focus(); }, 60);
+}
+
+function closeTransferTicketModal() {
+  document.getElementById('transferTicketModal').classList.add('hidden');
+  activeTransferTicketId = null;
+  selectedTransferGardenId = null;
+  flushPendingSyncIfIdle();
+}
+
+function selectTransferTargetGarden(gardenId) {
+  selectedTransferGardenId = gardenId;
+  renderTransferGardensList();
+}
+
+function renderTransferGardensList() {
+  const container = document.getElementById('ttGardensList');
+  const countEl = document.getElementById('ttMatchCount');
+  const confirmBtn = document.getElementById('ttConfirmBtn');
+  if (!container) return;
+
+  const regFilter = document.getElementById('ttRegionFilter')?.value || 'ALL';
+  const q = (document.getElementById('ttSearchInput')?.value || '').trim().toLowerCase();
+
+  const currentTicket = tickets.find(x => x.id === activeTransferTicketId);
+  const currentCtx = currentTicket ? resolveTicketContext(currentTicket) : null;
+  const currentGardenId = currentCtx && currentCtx.garden ? currentCtx.garden.id : null;
+
+  const filtered = gardensList.filter(g => {
+    if (regFilter !== 'ALL' && g.region !== regFilter) return false;
+    if (q) {
+      const hay = `${gardenDisplayTitle(g)} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
+
+  if (countEl) countEl.textContent = `${filtered.length} מוסדות`;
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center text-xs font-bold text-slate-500">לא נמצאו מוסדות תואמים לחיפוש</div>`;
+  } else {
+    container.innerHTML = filtered.map(g => {
+      const isSelected = g.id === selectedTransferGardenId;
+      const isCurrent = g.id === currentGardenId;
+      return `
+        <button type="button" onclick="selectTransferTargetGarden('${escapeAttr(g.id)}')" class="w-full text-right p-2.5 rounded-xl border-2 transition flex items-center justify-between gap-2 ${isSelected ? 'bg-indigo-50 border-indigo-600 shadow-xs' : 'bg-white border-slate-200 hover:border-indigo-300'}">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(gardenDisplayTitle(g))}</span>
+              ${gardenAddressBadgeHtml(g, g.town)}
+              ${isCurrent ? '<span class="text-[10px] font-extrabold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">מוסד נוכחי</span>' : ''}
+            </div>
+            <div class="text-[10px] font-bold text-slate-500 mt-0.5">🗺️ אזור ${escapeHtml(g.region)} • 📍 ${escapeHtml(g.town || 'כללי')}</div>
+          </div>
+          <span class="shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${isSelected ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300 bg-white'}">${isSelected ? '✓' : ''}</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  const targetGarden = gardensList.find(g => g.id === selectedTransferGardenId);
+  if (confirmBtn) {
+    if (targetGarden && targetGarden.id !== currentGardenId) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = `🔄 העבר אל: ${gardenDisplayTitle(targetGarden)}`;
+      confirmBtn.className = 'flex-1 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition';
+    } else {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'בחר מוסד חדש מהרשימה';
+      confirmBtn.className = 'flex-1 bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 rounded-xl cursor-not-allowed';
+    }
+  }
+}
+
+async function confirmTransferTicketInstitution() {
+  if (!activeTransferTicketId || !selectedTransferGardenId) return;
+  const t = tickets.find(x => x.id === activeTransferTicketId);
+  const newGarden = gardensList.find(g => g.id === selectedTransferGardenId);
+  if (!t || !newGarden) return;
+
+  const newLabel = gardenDisplayTitle(newGarden);
+  const newTown = newGarden.town || 'כללי';
+  const updateAssignee = Boolean(document.getElementById('ttUpdateAssigneeCheckbox')?.checked);
+
+  const updated = {
+    ...t,
+    kindergarten: newLabel,
+    town: newTown,
+    assigned_to: updateAssignee ? getRegionalAssignee(newGarden.region) : t.assigned_to
+  };
+
+  const transferredTicketId = t.id;
+  closeTransferTicketModal();
+
+  await saveTicket(updated, `הועברה קריאה ל-${newLabel}`);
+
+  // If workModal is currently open on this same ticket, refresh its header & navigation immediately without losing unsaved notes
+  if (activeWorkTicketId === transferredTicketId) {
+    const nav = buildNavigationInfo(newGarden, newLabel, newTown);
+    document.getElementById('wmGarden').textContent = gardenNameWithAddressText(newGarden, newLabel, newTown);
+    document.getElementById('wmRegionBadge').textContent = newGarden.region || '';
+    document.getElementById('wmAddressText').textContent = nav.label;
+    document.getElementById('wmWazeLink').href = nav.wazeUrl;
+    if (updateAssignee) {
+      const wmAssigned = document.getElementById('wmAssignedSelect');
+      if (wmAssigned && (staffList.includes(updated.assigned_to) || updated.assigned_to === 'לא משויך')) {
+        wmAssigned.value = updated.assigned_to;
+      }
+    }
+  }
+}
+
+// ==================== MULTI-TICKET WHATSAPP STATUS REPORT ====================
+let wmrSelectedIds = new Set();
+let wmrDraftTicketOverride = null;
+let wmrUserEditedPreview = false;
+
+function openMultiWhatsAppReportModal(preselectedIds = [], draftOverride = null) {
+  wmrSelectedIds = new Set(Array.isArray(preselectedIds) ? preselectedIds.filter(Boolean) : []);
+  wmrDraftTicketOverride = draftOverride || null;
+  wmrUserEditedPreview = false;
+
+  const regSel = document.getElementById('wmrRegionFilter');
+  const stSel = document.getElementById('wmrStatusFilter');
+  const searchInp = document.getElementById('wmrSearchInput');
+
+  if (regSel) {
+    const regions = getAllRegions();
+    regSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+      regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    regSel.value = 'ALL';
+  }
+  if (stSel) stSel.value = 'ALL';
+  if (searchInp) searchInp.value = '';
+
+  onWmrRegionChange(false);
+  renderMultiWhatsAppTicketsList();
+  refreshMultiWaMessagePreview(true);
+  document.getElementById('waMultiReportModal').classList.remove('hidden');
+}
+
+function openMultiWhatsAppReportForGarden(gardenId, fallbackLabel = '') {
+  const matchingIds = tickets.filter(t => {
+    const ctx = resolveTicketContext(t);
+    if (gardenId && ctx.garden && ctx.garden.id === gardenId) return true;
+    return fallbackLabel && t.kindergarten === fallbackLabel;
+  }).map(t => t.id);
+
+  openMultiWhatsAppReportModal(matchingIds);
+
+  const gSel = document.getElementById('wmrGardenFilter');
+  if (gSel && gardenId && Array.from(gSel.options).some(o => o.value === gardenId)) {
+    gSel.value = gardenId;
+    renderMultiWhatsAppTicketsList();
+  }
+}
+
+function closeMultiWhatsAppReportModal() {
+  document.getElementById('waMultiReportModal').classList.add('hidden');
+  wmrDraftTicketOverride = null;
+  flushPendingSyncIfIdle();
+}
+
+function onWmrRegionChange(shouldRender = true) {
+  const regVal = document.getElementById('wmrRegionFilter')?.value || 'ALL';
+  const gSel = document.getElementById('wmrGardenFilter');
+  if (!gSel) return;
+  const list = (regVal === 'ALL' ? gardensList : gardensList.filter(g => g.region === regVal))
+    .slice()
+    .sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
+  gSel.innerHTML = `<option value="ALL">כל המוסדות (${list.length})</option>` +
+    list.map(g => `<option value="${escapeAttr(g.id)}">${escapeHtml(gardenNameWithAddressText(g))}</option>`).join('');
+  if (shouldRender) renderMultiWhatsAppTicketsList();
+}
+
+function getEffectiveTicketForMultiWa(ticketObj) {
+  if (wmrDraftTicketOverride && ticketObj && ticketObj.id === wmrDraftTicketOverride.id) {
+    return wmrDraftTicketOverride;
+  }
+  return ticketObj;
+}
+
+function getFilteredTicketsForMultiWa() {
+  const regFilter = document.getElementById('wmrRegionFilter')?.value || 'ALL';
+  const gardenFilter = document.getElementById('wmrGardenFilter')?.value || 'ALL';
+  const stFilter = document.getElementById('wmrStatusFilter')?.value || 'ALL';
+  const q = (document.getElementById('wmrSearchInput')?.value || '').trim().toLowerCase();
+
+  let list = tickets.map(getEffectiveTicketForMultiWa);
+
+  if (regFilter !== 'ALL') {
+    list = list.filter(t => resolveTicketContext(t).region === regFilter);
+  }
+  if (gardenFilter !== 'ALL') {
+    const targetG = gardensList.find(g => g.id === gardenFilter);
+    list = list.filter(t => {
+      const ctx = resolveTicketContext(t);
+      if (ctx.garden && ctx.garden.id === gardenFilter) return true;
+      return targetG && t.kindergarten === gardenDisplayTitle(targetG);
+    });
+  }
+  if (stFilter === 'ACTIVE') {
+    list = list.filter(t => t.status !== 'טופלה');
+  } else if (stFilter !== 'ALL') {
+    list = list.filter(t => t.status === stFilter);
+  }
+  if (q) {
+    list = list.filter(t => {
+      const ctx = resolveTicketContext(t);
+      return (t.id || '').toLowerCase().includes(q) ||
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.kindergarten || '').toLowerCase().includes(q) ||
+        (ctx.address || '').toLowerCase().includes(q) ||
+        (ctx.town || '').toLowerCase().includes(q) ||
+        (ctx.region || '').toLowerCase().includes(q) ||
+        (t.notes || '').toLowerCase().includes(q);
+    });
+  }
+
+  // Keep selected tickets easy to see at top, then sort by priority/status
+  const sorted = sortTicketsByMode(list, 'priority_desc');
+  return sorted.sort((a, b) => (wmrSelectedIds.has(b.id) ? 1 : 0) - (wmrSelectedIds.has(a.id) ? 1 : 0));
+}
+
+function renderMultiWhatsAppTicketsList() {
+  const container = document.getElementById('wmrTicketsList');
+  const countText = document.getElementById('wmrFilteredCountText');
+  const badge = document.getElementById('wmrSelectedCountBadge');
+  const sendBtn = document.getElementById('wmrSendBtn');
+  if (!container) return;
+
+  // Prune any IDs that no longer exist
+  const validIdSet = new Set(tickets.map(t => t.id));
+  Array.from(wmrSelectedIds).forEach(id => {
+    if (!validIdSet.has(id)) wmrSelectedIds.delete(id);
+  });
+
+  const filtered = getFilteredTicketsForMultiWa();
+  const selCount = wmrSelectedIds.size;
+
+  if (badge) badge.textContent = `${selCount} נבחרו`;
+  if (countText) countText.textContent = `מציג ${filtered.length} קריאות`;
+  if (sendBtn) {
+    sendBtn.disabled = selCount === 0;
+    sendBtn.textContent = selCount > 0
+      ? `💬 שלח לוואטסאפ (${selCount} ${selCount === 1 ? 'קריאה' : 'קריאות'})`
+      : '💬 בחר לפחות קריאה אחת לשליחה';
+    sendBtn.className = selCount > 0
+      ? 'flex-1 min-w-[160px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl shadow transition'
+      : 'flex-1 min-w-[160px] bg-slate-300 text-slate-600 font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl cursor-not-allowed';
+  }
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center text-xs font-bold text-slate-500">אין קריאות להצגה בסינון הנוכחי</div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.map(t => {
+    const ctx = resolveTicketContext(t);
+    const checked = wmrSelectedIds.has(t.id);
+    const instName = stripTownSuffix(t.kindergarten, ctx.town) || t.kindergarten;
+    return `
+      <div onclick="toggleMultiWaTicket('${escapeAttr(t.id)}')" class="block p-2.5 rounded-xl border-2 cursor-pointer transition ${checked ? 'bg-emerald-50/90 border-emerald-600 shadow-xs' : 'bg-white border-slate-200 hover:border-emerald-300'}">
+        <div class="flex items-start gap-2.5">
+          <input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleMultiWaTicket('${escapeAttr(t.id)}')" class="mt-1 w-4 h-4 accent-emerald-600 shrink-0 cursor-pointer" />
+          <div class="flex-1 min-w-0 space-y-1">
+            <div class="flex items-center justify-between gap-1.5 flex-wrap">
+              <div class="flex items-center gap-1 flex-wrap">
+                <span class="text-[10px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">${escapeHtml(t.id)}</span>
+                ${priorityBadge(t.priority)}
+              </div>
+              ${statusBadge(t.status)}
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(instName)}</span>
+              ${gardenAddressBadgeHtml(ctx.garden, ctx.town)}
+            </div>
+            <div class="text-xs font-bold text-slate-800">${escapeHtml(t.title)}</div>
+            <div class="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+              <span>🗺️ ${escapeHtml(ctx.region)}</span>
+              <span>👷 ${escapeHtml(t.assigned_to || 'לא משויך')}</span>
+              ${t.notes ? `<span class="text-emerald-800 font-semibold truncate">📝 ${escapeHtml(t.notes)}</span>` : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function toggleMultiWaTicket(ticketId) {
+  if (wmrSelectedIds.has(ticketId)) {
+    wmrSelectedIds.delete(ticketId);
+  } else {
+    wmrSelectedIds.add(ticketId);
+  }
+  wmrUserEditedPreview = false;
+  renderMultiWhatsAppTicketsList();
+  refreshMultiWaMessagePreview(true);
+}
+
+function selectAllFilteredMultiWa() {
+  const filtered = getFilteredTicketsForMultiWa();
+  filtered.forEach(t => wmrSelectedIds.add(t.id));
+  wmrUserEditedPreview = false;
+  renderMultiWhatsAppTicketsList();
+  refreshMultiWaMessagePreview(true);
+}
+
+function clearAllMultiWaSelection() {
+  wmrSelectedIds.clear();
+  wmrUserEditedPreview = false;
+  renderMultiWhatsAppTicketsList();
+  refreshMultiWaMessagePreview(true);
+}
+
+function buildMultiTicketsWhatsAppMessage(ticketArray) {
+  if (!ticketArray || !ticketArray.length) return '';
+  if (ticketArray.length === 1) {
+    return buildWhatsAppSummaryMessage(ticketArray[0]);
+  }
+
+  const todayStr = new Date().toLocaleDateString('he-IL');
+  const lines = [
+    `*דיווח סטטוס תחזוקה מרוכז (${ticketArray.length} קריאות) • עמותת פרח* 🛠️`,
+    `📅 *תאריך:* ${todayStr}`,
+    ''
+  ];
+
+  ticketArray.forEach((t, idx) => {
+    const ctx = resolveTicketContext(t);
+    const instWithAddr = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
+    const mats = (t.materials && t.materials.length) ? t.materials.join(', ') : '';
+    const notes = (t.notes || '').trim();
+
+    lines.push(`${idx + 1}. 🏫 *${instWithAddr}* (${ctx.region})`);
+    lines.push(`   🔧 *תקלה:* ${t.title} [${t.id}]`);
+    lines.push(`   📌 *סטטוס:* ${t.status} | *דחיפות:* ${t.priority || 'רגילה'}`);
+    if (mats) lines.push(`   🔩 *חומרים/חלקים:* ${mats}`);
+    if (notes) lines.push(`   📝 *סיכום ביצוע:* ${notes}`);
+    lines.push(`   👷 *איש צוות:* ${t.assigned_to || 'צוות תחזוקה'}`);
+    lines.push('');
+  });
+
+  return lines.join('\n').trim();
+}
+
+function refreshMultiWaMessagePreview(forceReset = false) {
+  const previewEl = document.getElementById('wmrMessagePreview');
+  if (!previewEl) return;
+  if (!forceReset && wmrUserEditedPreview) return;
+
+  const selectedTickets = tickets
+    .filter(t => wmrSelectedIds.has(t.id))
+    .map(getEffectiveTicketForMultiWa);
+
+  previewEl.value = buildMultiTicketsWhatsAppMessage(selectedTickets);
+  if (forceReset) wmrUserEditedPreview = false;
+}
+
+function sendMultiWhatsAppReport() {
+  const previewEl = document.getElementById('wmrMessagePreview');
+  const msg = (previewEl ? previewEl.value : '').trim();
+  if (!msg) return;
   window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+}
+
+function copyMultiWhatsAppReport() {
+  const previewEl = document.getElementById('wmrMessagePreview');
+  const msg = (previewEl ? previewEl.value : '').trim();
+  if (!msg) return;
+  navigator.clipboard.writeText(msg).then(() => {
+    const btn = document.getElementById('wmrCopyBtn');
+    if (btn) {
+      btn.textContent = '✅ הועתק!';
+      setTimeout(() => { btn.textContent = '📋 העתק הודעה'; }, 2200);
+    }
+  });
 }
 
 function renderMaterialChips() {
