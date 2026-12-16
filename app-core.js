@@ -1,4 +1,4 @@
-// Perach App Core v32
+// Perach App Core v33
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -940,6 +940,7 @@ function lockEditMode() {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
+  if (typeof setAdminMapFullscreen === 'function') setAdminMapFullscreen(false);
   activeWorkTicketId = null;
   activeAddressGardenId = null;
   applyGateVisibility();
@@ -7970,6 +7971,10 @@ function closeTopmostSubModalIfOpen() {
       item.close();
       return true;
     }
+  }
+  if (typeof isAdminMapFullscreen === 'function' && isAdminMapFullscreen()) {
+    setAdminMapFullscreen(false);
+    return true;
   }
   return false;
 }

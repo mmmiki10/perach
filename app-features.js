@@ -1,4 +1,4 @@
-// Perach App Features v32
+// Perach App Features v33
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -1482,6 +1482,9 @@ async function markTicketDoneDirect(ticketId) {
 }
 
 function switchRole(role, skipRender = false) {
+  if (role !== 'admin' && typeof setAdminMapFullscreen === 'function' && isAdminMapFullscreen()) {
+    setAdminMapFullscreen(false);
+  }
   currentRole = role;
   ['tech', 'lead', 'admin'].forEach(r => {
     const tab = document.getElementById('tab-' + r);
@@ -4513,16 +4516,22 @@ function renderAdminView() {
     const st = regStats.get(reg) || { total: 0, done: 0 };
     const regGardensCount = regGardenCounts.get(reg) || 0;
     const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
-    const mgrs = getManagersForRegion(reg).map(m => m.name).join(', ');
+    const regMgrs = getManagersForRegion(reg);
+    const mgrs = regMgrs.map(m => m.name).join(', ');
     const regTeam = getStaffForRegion(reg).join(', ');
+    const theme = getThemeForRegionOnMap(reg);
     return `
       <div>
-        <div class="flex justify-between text-xs font-bold mb-1">
-          <span class="text-slate-800">🗺️ ${escapeHtml(reg)} <span class="text-slate-400 font-medium">(${regGardensCount} מוסדות${mgrs ? ' • מנהל: ' + escapeHtml(mgrs) : ''}${regTeam ? ' • צוות: ' + escapeHtml(regTeam) : ''})</span></span>
-          <span class="text-slate-500">${st.done}/${st.total} טופלו (${pct}%)</span>
+        <div class="flex justify-between text-xs font-bold mb-1 gap-2">
+          <span class="text-slate-800 flex items-center gap-1.5 flex-wrap">
+            <span class="w-3 h-3 rounded-full inline-block shrink-0 border" style="background:${theme.fill}; border-color:${theme.stroke};"></span>
+            <span>🗺️ ${escapeHtml(reg)}</span>
+            <span class="text-slate-400 font-medium">(${regGardensCount} מוסדות${mgrs ? ' • מנהל: ' + escapeHtml(mgrs) : ''}${regTeam ? ' • צוות: ' + escapeHtml(regTeam) : ''})</span>
+          </span>
+          <span class="text-slate-500 shrink-0">${st.done}/${st.total} טופלו (${pct}%)</span>
         </div>
         <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-          <div class="bg-emerald-600 h-full rounded-full" style="width: ${pct}%"></div>
+          <div class="h-full rounded-full transition-all" style="width: ${pct}%; background: ${theme.stroke};"></div>
         </div>
       </div>
     `;
@@ -4556,7 +4565,1047 @@ function renderAdminView() {
       </div>
     `;
   }).join('');
+
+  scheduleAdminNationalMapRender();
 }
+
+// ==================== INTERACTIVE NATIONWIDE COMMAND MAP (LEAFLET + PASTEL MANAGER ZONES) ====================
+const MANAGER_MAP_PALETTE = [
+  { name: 'טורקיז', fill: '#5eead4', stroke: '#0f766e', badgeBg: '#ccfbf1', badgeText: '#115e59', badgeBorder: '#5eead4' },
+  { name: 'תכלת', fill: '#7dd3fc', stroke: '#0369a1', badgeBg: '#e0f2fe', badgeText: '#075985', badgeBorder: '#7dd3fc' },
+  { name: 'לבנדר', fill: '#c4b5fd', stroke: '#6d28d9', badgeBg: '#ede9fe', badgeText: '#5b21b6', badgeBorder: '#c4b5fd' },
+  { name: 'אפרסק', fill: '#fcd34d', stroke: '#b45309', badgeBg: '#fef3c7', badgeText: '#92400e', badgeBorder: '#fcd34d' },
+  { name: 'ורוד', fill: '#fda4af', stroke: '#be123c', badgeBg: '#ffe4e6', badgeText: '#9f1239', badgeBorder: '#fda4af' },
+  { name: 'מנטה', fill: '#86efac', stroke: '#15803d', badgeBg: '#dcfce7', badgeText: '#166534', badgeBorder: '#86efac' },
+  { name: 'אינדיגו', fill: '#a5b4fc', stroke: '#4338ca', badgeBg: '#e0e7ff', badgeText: '#3730a3', badgeBorder: '#a5b4fc' },
+  { name: 'אלמוג', fill: '#fdba74', stroke: '#c2410c', badgeBg: '#ffedd5', badgeText: '#9a3412', badgeBorder: '#fdba74' },
+  { name: 'ליים', fill: '#bef264', stroke: '#4d7c0f', badgeBg: '#ecfccb', badgeText: '#3f6212', badgeBorder: '#bef264' },
+  { name: 'סגול רך', fill: '#f0abfc', stroke: '#a21caf', badgeBg: '#fae8ff', badgeText: '#86198f', badgeBorder: '#f0abfc' }
+];
+const UNASSIGNED_MAP_THEME = {
+  name: 'כללי', fill: '#cbd5e1', stroke: '#475569', badgeBg: '#f1f5f9', badgeText: '#334155', badgeBorder: '#cbd5e1'
+};
+
+// Built-in coordinate directory for Israeli settlements & cities (instant rendering even before exact GPS pinning)
+const ISRAEL_TOWN_COORDS = {
+  // Shomron & Binyamin
+  'אריאל': [32.1065, 35.1844],
+  'שערי תקווה': [32.1260, 35.0258],
+  'ברוכין': [32.0719, 35.0917],
+  'שבי שומרון': [32.2636, 35.1842],
+  'יקיר': [32.1489, 35.1114],
+  'לשם': [32.0672, 35.0597],
+  'עלי זהב': [32.0650, 35.0630],
+  'קרני שומרון': [32.1725, 35.0956],
+  'ברקן': [32.1086, 35.1072],
+  'אלקנה': [32.1103, 35.0339],
+  'עץ אפרים': [32.1194, 35.0414],
+  'אורנית': [32.1325, 35.0022],
+  'קדומים': [32.2122, 35.1583],
+  'עמנואל': [32.1603, 35.1342],
+  'פדואל': [32.0608, 35.0508],
+  'רבבה': [32.1264, 35.1258],
+  'נופים': [32.1558, 35.1028],
+  'אלפי מנשה': [32.1694, 35.0167],
+  'צופים': [32.1892, 35.0067],
+  'סלעית': [32.2442, 35.0414],
+  'איתמר': [32.1706, 35.3086],
+  'אלון מורה': [32.2383, 35.3292],
+  'יצהר': [32.1683, 35.2383],
+  'הר ברכה': [32.1931, 35.2650],
+  'שילה': [32.0558, 35.2894],
+  'עלי': [32.0706, 35.2658],
+  'עפרה': [31.9567, 35.2581],
+  'בית אל': [31.9417, 35.2225],
+  'כוכב יעקב': [31.8808, 35.2464],
+  'פסגות': [31.9083, 35.2256],
+  'גבע בנימין': [31.8528, 35.2494],
+  'אדם': [31.8528, 35.2494],
+  'נעלה': [31.9561, 35.0494],
+  'נילי': [31.9597, 35.0394],
+  'חשמונאים': [31.9297, 35.0258],
+  'מודיעין עילית': [31.9333, 35.0422],
+  'כפר האורנים': [31.9206, 35.0206],
+  'לפיד': [31.9161, 35.0322],
+  'מעלה אדומים': [31.7772, 35.2981],
+  'אפרת': [31.6536, 35.1517],
+  'אלון שבות': [31.6561, 35.1258],
+  'גוש עציון': [31.6561, 35.1258],
+  'תקוע': [31.6525, 35.2278],
+  'נוקדים': [31.6442, 35.2414],
+  'ביתר עילית': [31.6969, 35.1156],
+  'גבעת זאב': [31.8606, 35.1667],
+  // Elad, Rosh HaAyin & Center
+  'אלעד': [32.0522, 34.9514],
+  'ראש העין': [32.0956, 34.9566],
+  'פתח תקווה': [32.0871, 34.8878],
+  'בני ברק': [32.0833, 34.8333],
+  'רמת גן': [32.0823, 34.8106],
+  'גבעתיים': [32.0717, 34.8100],
+  'גבעת שמואל': [32.0786, 34.8481],
+  'תל אביב': [32.0853, 34.7818],
+  'תל אביב יפו': [32.0853, 34.7818],
+  'בת ים': [32.0167, 34.7500],
+  'חולון': [32.0114, 34.7748],
+  'ראשון לציון': [31.9730, 34.7925],
+  'יהוד': [32.0331, 34.8881],
+  'יהוד מונוסון': [32.0331, 34.8881],
+  'אור יהודה': [32.0292, 34.8578],
+  'קריית אונו': [32.0636, 34.8553],
+  'סביון': [32.0494, 34.8772],
+  'גני תקווה': [32.0600, 34.8731],
+  'שוהם': [32.0003, 34.9456],
+  'לוד': [31.9510, 34.8881],
+  'רמלה': [31.9292, 34.8656],
+  'באר יעקב': [31.9436, 34.8344],
+  'נס ציונה': [31.9293, 34.7987],
+  'רחובות': [31.8928, 34.8113],
+  'יבנה': [31.8781, 34.7398],
+  'גדרה': [31.8128, 34.7794],
+  'מודיעין': [31.8969, 35.0104],
+  'מודיעין מכבים רעות': [31.8969, 35.0104],
+  'אזור': [32.0239, 34.8058],
+  'רמת השרון': [32.1461, 34.8394],
+  'הרצליה': [32.1624, 34.8447],
+  'רעננה': [32.1848, 34.8713],
+  'כפר סבא': [32.1750, 34.9069],
+  'הוד השרון': [32.1500, 34.8886],
+  'נתניה': [32.3215, 34.8532],
+  'כפר יונה': [32.3169, 34.9353],
+  'קדימה צורן': [32.2764, 34.9136],
+  'אבן יהודה': [32.2700, 34.8878],
+  'תל מונד': [32.2500, 34.9194],
+  'כוכב יאיר': [32.2239, 34.9917],
+  // Sharon, Haifa & North
+  'חדרה': [32.4340, 34.9197],
+  'פרדס חנה': [32.4711, 34.9675],
+  'כרכור': [32.4733, 34.9850],
+  'פרדס חנה כרכור': [32.4722, 34.9760],
+  'זכרון יעקב': [32.5708, 34.9531],
+  'בנימינה': [32.5214, 34.9469],
+  'אור עקיבא': [32.5067, 34.9219],
+  'קיסריה': [32.5000, 34.8994],
+  'חריש': [32.4597, 35.0439],
+  'חיפה': [32.7940, 34.9896],
+  'נשר': [32.7711, 35.0394],
+  'טירת כרמל': [32.7611, 34.9719],
+  'קריית אתא': [32.8056, 35.1053],
+  'קריית ביאליק': [32.8275, 35.0858],
+  'קריית מוצקין': [32.8378, 35.0772],
+  'קריית ים': [32.8489, 35.0686],
+  'עכו': [32.9278, 35.0817],
+  'נהריה': [33.0058, 35.0942],
+  'כרמיאל': [32.9186, 35.3050],
+  'עפולה': [32.6078, 35.2897],
+  'מגדל העמק': [32.6758, 35.2414],
+  'נוף הגליל': [32.7078, 35.3247],
+  'נצרת': [32.7019, 35.3035],
+  'טבריה': [32.7922, 35.5312],
+  'צפת': [32.9646, 35.4960],
+  'ראש פינה': [32.9686, 35.5425],
+  'קריית שמונה': [33.2073, 35.5721],
+  'קצרין': [32.9906, 35.6914],
+  'מעלות': [33.0167, 35.2708],
+  'מעלות תרשיחא': [33.0167, 35.2708],
+  'יקנעם': [32.6594, 35.1100],
+  'בית שאן': [32.4972, 35.4969],
+  // Jerusalem & South
+  'ירושלים': [31.7683, 35.2137],
+  'בית שמש': [31.7470, 34.9881],
+  'מבשרת ציון': [31.8017, 35.1506],
+  'אשדוד': [31.8044, 34.6553],
+  'אשקלון': [31.6688, 34.5743],
+  'חוף אשקלון': [31.6550, 34.6150],
+  'קריית גת': [31.6100, 34.7642],
+  'קריית מלאכי': [31.7292, 34.7458],
+  'שדרות': [31.5250, 34.5969],
+  'נתיבות': [31.4231, 34.5892],
+  'אופקים': [31.3141, 34.6203],
+  'באר שבע': [31.2530, 34.7915],
+  'עומר': [31.2656, 34.8478],
+  'להבים': [31.3728, 34.8164],
+  'מיתר': [31.3267, 34.9389],
+  'דימונה': [31.0694, 35.0333],
+  'ערד': [31.2589, 35.2125],
+  'ירוחם': [30.9883, 34.9317],
+  'מצפה רמון': [30.6103, 34.8019],
+  'אילת': [29.5581, 34.9482]
+};
+
+const ISRAEL_REGION_COORDS = {
+  'השומרון': [32.125, 35.125],
+  'שומרון': [32.125, 35.125],
+  'אלעד': [32.0522, 34.9514],
+  'אלעד/ראש העין': [32.074, 34.954],
+  'מרכז': [32.055, 34.835],
+  'יישובי המרכז': [32.035, 34.855],
+  'שפלה': [31.895, 34.815],
+  'שרון': [32.220, 34.885],
+  'ירושלים': [31.768, 35.214],
+  'ירושלים והסביבה': [31.768, 35.214],
+  'צפון': [32.810, 35.260],
+  'דרום': [31.360, 34.730]
+};
+
+let adminMapInstance = null;
+let adminMapTileLayer = null;
+let adminMapZonesLayer = null;
+let adminMapMarkersLayer = null;
+let adminMapTileMode = 'light'; // 'light' | 'osm' | 'sat'
+let adminMapStatusFilter = 'all'; // 'all' | 'open' | 'urgent'
+let adminMapManagerFilter = 'ALL'; // 'ALL' | managerId | '__UNASSIGNED__'
+let adminMapShowZones = true;
+let adminMapFullscreen = false;
+let adminMapHasAutoFitted = false;
+let adminMapLeafletPromise = null;
+let adminMapGeocodeCancelled = false;
+let adminMapGeocodeRunning = false;
+let _adminMapRenderTimer = null;
+
+function isAdminMapFullscreen() {
+  return Boolean(adminMapFullscreen);
+}
+
+function getManagerMapTheme(managerId) {
+  if (!managerId || managerId === '__UNASSIGNED__') return UNASSIGNED_MAP_THEME;
+  const idx = areaManagersList.findIndex(m => m.id === managerId);
+  if (idx < 0) return UNASSIGNED_MAP_THEME;
+  return MANAGER_MAP_PALETTE[idx % MANAGER_MAP_PALETTE.length];
+}
+
+function getPrimaryManagerForRegionOnMap(regionName) {
+  const reg = String(regionName || '').trim();
+  if (!reg) return null;
+  const exact = areaManagersList.find(m => m.region === reg);
+  if (exact) return exact;
+  return areaManagersList.find(m => m.region === 'ALL') || null;
+}
+
+function getThemeForRegionOnMap(regionName) {
+  const mgr = getPrimaryManagerForRegionOnMap(regionName);
+  return mgr ? getManagerMapTheme(mgr.id) : UNASSIGNED_MAP_THEME;
+}
+
+function loadLeafletCssOnce(href) {
+  if (document.getElementById('perachLeafletCss')) return;
+  const link = document.createElement('link');
+  link.id = 'perachLeafletCss';
+  link.rel = 'stylesheet';
+  link.href = href;
+  document.head.appendChild(link);
+}
+
+function ensureLeafletLoaded() {
+  if (window.L && typeof window.L.map === 'function') return Promise.resolve(window.L);
+  if (adminMapLeafletPromise) return adminMapLeafletPromise;
+
+  loadLeafletCssOnce('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css');
+  adminMapLeafletPromise = loadExternalScriptOnce('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js')
+    .then(() => {
+      if (window.L) return window.L;
+      throw new Error('Leaflet failed on unpkg');
+    })
+    .catch(() => {
+      loadLeafletCssOnce('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css');
+      return loadExternalScriptOnce('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js').then(() => window.L);
+    });
+  return adminMapLeafletPromise;
+}
+
+function lookupIsraeliTownCoord(rawTown, rawAddress = '', rawName = '', rawRegion = '') {
+  const candidates = [rawTown, rawAddress, rawName].map(s => String(s || '').trim()).filter(Boolean);
+  const normKeys = Object.keys(ISRAEL_TOWN_COORDS);
+
+  // 1. Exact match on town name first
+  for (const cand of candidates) {
+    if (ISRAEL_TOWN_COORDS[cand]) {
+      return { lat: ISRAEL_TOWN_COORDS[cand][0], lng: ISRAEL_TOWN_COORDS[cand][1], precision: 'town', matchedTown: cand };
+    }
+  }
+
+  // 2. Normalized substring match (longest town name first to avoid partial collisions)
+  const sortedTownKeys = normKeys.slice().sort((a, b) => b.length - a.length);
+  for (const cand of candidates) {
+    const cleanCand = cand.replace(/["'״׳-]/g, ' ').replace(/\s+/g, ' ').trim();
+    for (const k of sortedTownKeys) {
+      if (cand.includes(k) || cleanCand.includes(k.replace(/["'״׳-]/g, ' '))) {
+        return { lat: ISRAEL_TOWN_COORDS[k][0], lng: ISRAEL_TOWN_COORDS[k][1], precision: 'town', matchedTown: k };
+      }
+    }
+  }
+
+  // 3. Fallback by region name
+  const reg = String(rawRegion || '').trim();
+  if (reg) {
+    if (ISRAEL_REGION_COORDS[reg]) {
+      return { lat: ISRAEL_REGION_COORDS[reg][0], lng: ISRAEL_REGION_COORDS[reg][1], precision: 'region', matchedTown: reg };
+    }
+    for (const rk of Object.keys(ISRAEL_REGION_COORDS)) {
+      if (reg.includes(rk) || rk.includes(reg)) {
+        return { lat: ISRAEL_REGION_COORDS[rk][0], lng: ISRAEL_REGION_COORDS[rk][1], precision: 'region', matchedTown: rk };
+      }
+    }
+  }
+
+  return null;
+}
+
+function resolveGardenMapPointBase(g) {
+  if (!g) return null;
+  if (typeof g.lat === 'number' && typeof g.lng === 'number' && isFinite(g.lat) && isFinite(g.lng)) {
+    return { lat: g.lat, lng: g.lng, precision: 'gps', spreadKey: '' };
+  }
+  const addr = String(g.address || '').trim();
+  const coordMatch = addr.match(/(-?\d{2}\.\d+)\s*,\s*(-?\d{2}\.\d+)/);
+  if (coordMatch) {
+    const lat = parseFloat(coordMatch[1]);
+    const lng = parseFloat(coordMatch[2]);
+    if (lat > 29 && lat < 34 && lng > 34 && lng < 36.2) {
+      return { lat, lng, precision: 'gps', spreadKey: '' };
+    }
+  }
+  const hit = lookupIsraeliTownCoord(g.town, g.address, g.name, g.region);
+  if (hit) {
+    return { lat: hit.lat, lng: hit.lng, precision: hit.precision, spreadKey: `${hit.lat.toFixed(4)},${hit.lng.toFixed(4)}` };
+  }
+  return null;
+}
+
+// 2D Monotone Chain Convex Hull + Outward Padding + Chaikin Smoothing for Organic Pastel Territories
+function computeConvexHull2D(pts) {
+  if (pts.length <= 2) return pts.slice();
+  const sorted = pts.slice().sort((a, b) => (a[1] !== b[1] ? a[1] - b[1] : a[0] - b[0]));
+  const cross = (o, a, b) => (a[1] - o[1]) * (b[0] - o[0]) - (a[0] - o[0]) * (b[1] - o[1]);
+  const lower = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function chaikinSmoothClosedPolygon(ring, iterations = 2) {
+  let pts = ring.slice();
+  for (let it = 0; it < iterations; it++) {
+    const next = [];
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[i];
+      const p1 = pts[(i + 1) % n];
+      next.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
+      next.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+    }
+    pts = next;
+  }
+  return pts;
+}
+
+function buildOrganicTerritoryPolygon(latLngPoints) {
+  if (!latLngPoints || latLngPoints.length < 2) return null;
+
+  // Deduplicate very close points for hull stability
+  const uniquePts = [];
+  latLngPoints.forEach(p => {
+    if (!uniquePts.some(u => Math.abs(u[0] - p[0]) < 0.0005 && Math.abs(u[1] - p[1]) < 0.0005)) {
+      uniquePts.push(p);
+    }
+  });
+
+  if (uniquePts.length === 1) return null;
+
+  if (uniquePts.length === 2) {
+    const [a, b] = uniquePts;
+    const midLat = (a[0] + b[0]) / 2;
+    const midLng = (a[1] + b[1]) / 2;
+    const dLat = b[0] - a[0];
+    const dLng = b[1] - a[1];
+    const dist = Math.hypot(dLat, dLng) || 0.01;
+    const ux = dLat / dist;
+    const uy = dLng / dist;
+    const px = -uy;
+    const py = ux;
+    const pad = Math.max(0.014, Math.min(0.032, dist * 0.35));
+    const ring = [];
+    const steps = 16;
+    for (let i = 0; i < steps; i++) {
+      const ang = (i / steps) * Math.PI * 2;
+      const major = (dist / 2 + pad) * Math.cos(ang);
+      const minor = pad * Math.sin(ang);
+      ring.push([midLat + ux * major + px * minor, midLng + uy * major + py * minor]);
+    }
+    return ring;
+  }
+
+  const hull = computeConvexHull2D(uniquePts);
+  if (hull.length < 3) return null;
+
+  const cLat = hull.reduce((s, p) => s + p[0], 0) / hull.length;
+  const cLng = hull.reduce((s, p) => s + p[1], 0) / hull.length;
+  const avgDist = hull.reduce((s, p) => s + Math.hypot(p[0] - cLat, p[1] - cLng), 0) / hull.length;
+  const padDeg = Math.max(0.014, Math.min(0.034, avgDist * 0.22 + 0.01));
+
+  const expanded = hull.map(p => {
+    const dx = p[0] - cLat;
+    const dy = p[1] - cLng;
+    const d = Math.hypot(dx, dy) || 0.001;
+    return [p[0] + (dx / d) * padDeg, p[1] + (dy / d) * padDeg];
+  });
+
+  return chaikinSmoothClosedPolygon(expanded, 2);
+}
+
+function scheduleAdminNationalMapRender(shouldFitBounds = false) {
+  if (_adminMapRenderTimer) clearTimeout(_adminMapRenderTimer);
+  _adminMapRenderTimer = setTimeout(() => {
+    _adminMapRenderTimer = null;
+    if (currentRole !== 'admin' || !isManagerMode()) return;
+    initOrUpdateAdminNationalMap(shouldFitBounds);
+  }, 80);
+}
+
+function getTileLayerConfigForMode(mode) {
+  if (mode === 'sat') {
+    return {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      opts: { maxZoom: 19, attribution: 'Esri Imagery' },
+      btnLabel: '🛰️ לוויין'
+    };
+  }
+  if (mode === 'osm') {
+    return {
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      opts: { maxZoom: 19, attribution: '© OpenStreetMap' },
+      btnLabel: '🛣️ רחובות'
+    };
+  }
+  return {
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    opts: { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap • CARTO' },
+    btnLabel: '🗺️ בהיר'
+  };
+}
+
+function applyAdminMapTileLayer() {
+  if (!adminMapInstance || !window.L) return;
+  const cfg = getTileLayerConfigForMode(adminMapTileMode);
+  if (adminMapTileLayer) {
+    adminMapInstance.removeLayer(adminMapTileLayer);
+  }
+  adminMapTileLayer = window.L.tileLayer(cfg.url, cfg.opts).addTo(adminMapInstance);
+  const btn = document.getElementById('adminMapTileBtn');
+  if (btn) btn.textContent = cfg.btnLabel;
+}
+
+function cycleAdminMapTileLayer() {
+  const order = ['light', 'osm', 'sat'];
+  const idx = order.indexOf(adminMapTileMode);
+  adminMapTileMode = order[(idx + 1) % order.length];
+  applyAdminMapTileLayer();
+}
+
+function setAdminMapStatusFilter(mode) {
+  adminMapStatusFilter = mode;
+  ['all', 'open', 'urgent'].forEach(m => {
+    const btn = document.getElementById('amf-' + m);
+    if (!btn) return;
+    if (m === mode) {
+      btn.className = m === 'urgent'
+        ? 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-rose-600 text-white shadow-2xs whitespace-nowrap transition'
+        : 'px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-teal-700 text-white shadow-2xs whitespace-nowrap transition';
+    } else {
+      btn.className = m === 'urgent'
+        ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-rose-700 border border-rose-200 whitespace-nowrap transition'
+        : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-slate-700 border border-slate-200 whitespace-nowrap transition';
+    }
+  });
+  initOrUpdateAdminNationalMap(false);
+}
+
+function setAdminMapManagerFilter(mgrId) {
+  adminMapManagerFilter = (adminMapManagerFilter === mgrId && mgrId !== 'ALL') ? 'ALL' : mgrId;
+  initOrUpdateAdminNationalMap(true);
+}
+
+function toggleAdminMapZones() {
+  adminMapShowZones = !adminMapShowZones;
+  const btn = document.getElementById('adminMapZonesToggleBtn');
+  if (btn) {
+    btn.textContent = adminMapShowZones ? '🎨 אזורי צבע: פעיל' : '🎨 אזורי צבע: כבוי';
+    btn.className = adminMapShowZones
+      ? 'px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-teal-50 text-teal-900 border border-teal-300 transition'
+      : 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-500 border border-slate-200 transition';
+  }
+  initOrUpdateAdminNationalMap(false);
+}
+
+function setAdminMapFullscreen(val) {
+  adminMapFullscreen = Boolean(val);
+  const card = document.getElementById('adminNationalMapCard');
+  const lbl = document.getElementById('adminMapExpandLabel');
+  const btn = document.getElementById('adminMapExpandBtn');
+  if (card) {
+    card.classList.toggle('perach-map-fullscreen', adminMapFullscreen);
+  }
+  document.body.style.overflow = adminMapFullscreen ? 'hidden' : '';
+  if (lbl) lbl.textContent = adminMapFullscreen ? 'צמצם מפה' : 'הרחב מפה';
+  if (btn) {
+    const iconSpan = btn.querySelector('span:first-child');
+    if (iconSpan) iconSpan.textContent = adminMapFullscreen ? '✕' : '⛶';
+    btn.className = adminMapFullscreen
+      ? 'bg-amber-300 hover:bg-amber-200 active:scale-95 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1 transition'
+      : 'bg-white hover:bg-amber-50 active:scale-95 text-teal-950 text-xs font-extrabold px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1 transition';
+  }
+  if (adminMapInstance) {
+    setTimeout(() => {
+      adminMapInstance.invalidateSize(true);
+    }, 120);
+  }
+}
+
+function toggleAdminMapFullscreen() {
+  setAdminMapFullscreen(!adminMapFullscreen);
+}
+
+function buildAdminMapDataset() {
+  // Pre-index active tickets by garden ID and label
+  const activeByGardenId = new Map();
+  const activeByLabel = new Map();
+  const totalOpenAll = [];
+
+  tickets.forEach(t => {
+    if (t.status === 'טופלה') return;
+    totalOpenAll.push(t);
+    const ctx = resolveTicketContext(t);
+    if (ctx.garden && ctx.garden.id) {
+      let arr = activeByGardenId.get(ctx.garden.id);
+      if (!arr) { arr = []; activeByGardenId.set(ctx.garden.id, arr); }
+      arr.push(t);
+    } else {
+      const k = t.kindergarten || ctx.displayName || '';
+      if (k) {
+        let arr = activeByLabel.get(k);
+        if (!arr) { arr = []; activeByLabel.set(k, arr); }
+        arr.push(t);
+      }
+    }
+  });
+
+  const searchable = getAllSearchableGardens();
+  const rawPoints = [];
+  let unmappedCount = 0;
+
+  searchable.forEach(g => {
+    const base = resolveGardenMapPointBase(g);
+    if (!base) {
+      unmappedCount++;
+      return;
+    }
+
+    const activeTks = g._fromTicket
+      ? (activeByLabel.get(g._rawKindergarten || g.name) || [])
+      : (activeByGardenId.get(g.id) || []);
+
+    const sortedActive = sortTicketsByMode(activeTks, 'priority_desc');
+    const urgentCount = sortedActive.filter(t => t.priority === 'דחופה').length;
+    const mgr = getPrimaryManagerForRegionOnMap(g.region);
+    const managerId = mgr ? mgr.id : '__UNASSIGNED__';
+    const managerName = mgr ? mgr.name : 'ללא מנהל משויך';
+    const theme = getManagerMapTheme(managerId);
+
+    rawPoints.push({
+      g,
+      baseLat: base.lat,
+      baseLng: base.lng,
+      lat: base.lat,
+      lng: base.lng,
+      precision: base.precision,
+      spreadKey: base.spreadKey,
+      activeTickets: sortedActive,
+      openCount: sortedActive.length,
+      urgentCount,
+      managerId,
+      managerName,
+      theme
+    });
+  });
+
+  // Deterministic golden-angle spiral spread for non-GPS institutions sharing the same town center
+  const buckets = new Map();
+  rawPoints.forEach(p => {
+    if (!p.spreadKey) return;
+    let arr = buckets.get(p.spreadKey);
+    if (!arr) { arr = []; buckets.set(p.spreadKey, arr); }
+    arr.push(p);
+  });
+
+  buckets.forEach(arr => {
+    if (arr.length <= 1) return;
+    arr.sort((a, b) => String(a.g.id || '').localeCompare(String(b.g.id || '')));
+    const goldenAngle = 2.399963229728653; // ~137.5 deg
+    arr.forEach((p, idx) => {
+      const r = 0.0022 + 0.00145 * Math.sqrt(idx + 1);
+      const angle = idx * goldenAngle;
+      p.lat = p.baseLat + Math.cos(angle) * r;
+      p.lng = p.baseLng + Math.sin(angle) * r * 1.18;
+    });
+  });
+
+  return { points: rawPoints, unmappedCount };
+}
+
+function buildAdminMapPopupHtml(pt) {
+  const g = pt.g;
+  const label = gardenDisplayTitle(g);
+  const addrLine = formatGardenAddressInline(g, g.town);
+  const nav = buildNavigationInfo(g, label, g.town);
+  const inRoute = (!g._fromTicket && g.id) ? isGardenInDailyRoute(g.id) : false;
+  const theme = pt.theme;
+  const precisionNote = pt.precision === 'gps'
+    ? '<span class="text-[10px] font-bold text-emerald-800">📡 מיקום GPS מדויק</span>'
+    : '<span class="text-[10px] font-semibold text-slate-500">📍 מיקום לפי יישוב</span>';
+
+  const ticketsHtml = pt.openCount > 0
+    ? `
+      <div class="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+        ${pt.activeTickets.slice(0, 5).map(t => `
+          <button type="button" onclick="openWorkModal('${escapeAttr(t.id)}')" class="w-full text-right bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-400 rounded-xl px-2.5 py-1.5 transition block">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-extrabold text-slate-900 truncate">${t.priority === 'דחופה' ? '🔴 ' : (t.priority === 'גבוהה' ? '🟠 ' : '🟢 ')}${escapeHtml(t.title)}</span>
+              <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 shrink-0">${escapeHtml(t.status)}</span>
+            </div>
+            <div class="text-[10px] text-slate-500 font-semibold mt-0.5">${escapeHtml(t.id)} • 👷 ${escapeHtml(t.assigned_to || 'לא משויך')}</div>
+          </button>
+        `).join('')}
+        ${pt.openCount > 5 ? `<div class="text-center text-[10px] font-extrabold text-teal-800 pt-0.5">+ עוד ${pt.openCount - 5} קריאות פתוחות</div>` : ''}
+      </div>
+    `
+    : `<div class="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-2.5 py-2 text-[11px] font-extrabold text-center">✅ אין קריאות פתוחות במוסד זה</div>`;
+
+  return `
+    <div style="font-family:'Heebo',sans-serif; direction:rtl;">
+      <div class="px-3.5 py-2.5 border-b" style="background:${theme.badgeBg}; border-color:${theme.badgeBorder};">
+        <div class="flex items-center gap-1.5 flex-wrap pl-5">
+          <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full" style="background:${theme.stroke}; color:#ffffff;">👔 ${escapeHtml(pt.managerName)} • ${escapeHtml(g.region || 'כללי')}</span>
+        </div>
+        <div class="text-sm font-extrabold text-slate-950 mt-1 leading-snug">🏫 ${escapeHtml(label)}</div>
+        <div class="text-[11px] font-semibold text-slate-700 mt-0.5">📍 ${escapeHtml(addrLine)}</div>
+        <div class="mt-0.5">${precisionNote}</div>
+      </div>
+
+      <div class="p-3 space-y-2.5 bg-white">
+        <div class="flex items-center justify-between text-[11px] font-extrabold">
+          <span class="text-slate-700">קריאות פתוחות (${pt.openCount})</span>
+          ${pt.urgentCount > 0 ? `<span class="bg-rose-600 text-white px-2 py-0.5 rounded-full text-[10px]">🔴 ${pt.urgentCount} דחופות</span>` : ''}
+        </div>
+
+        ${ticketsHtml}
+
+        <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+          <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold py-1.5 px-2 rounded-xl text-center transition">🧭 נווט Waze</a>
+          ${(!g._fromTicket && g.id) ? `
+            <button type="button" onclick="toggleGardenInDailyRoute('${escapeAttr(g.id)}'); initOrUpdateAdminNationalMap(false);" class="${inRoute ? 'bg-teal-700 text-white border-teal-700' : 'bg-teal-50 hover:bg-teal-100 text-teal-900 border-teal-200'} border text-[11px] font-extrabold py-1.5 px-2 rounded-xl transition">${inRoute ? '✅ בסבב היום' : '🚐 הוסף לסבב'}</button>
+          ` : `
+            <button type="button" onclick="openMultiWhatsAppReportForGarden('', '${escapeAttr(label)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold py-1.5 px-2 rounded-xl transition">💬 דווח מוסד</button>
+          `}
+          <button type="button" onclick="openNewTicketForGarden('${escapeAttr(g._fromTicket ? '' : g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town || '')}', '${escapeAttr(g.region || '')}')" class="bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-extrabold py-1.5 px-2 rounded-xl transition">+ קריאה חדשה</button>
+          <button type="button" onclick="openMultiWhatsAppReportForGarden('${escapeAttr(g._fromTicket ? '' : g.id)}', '${escapeAttr(label)}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold py-1.5 px-2 rounded-xl transition">💬 וואטסאפ</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminMapManagerLegend(allPoints) {
+  const legendEl = document.getElementById('adminMapManagerLegend');
+  if (!legendEl) return;
+
+  const statsByMgr = new Map();
+  let totalOpen = 0;
+  let totalUrgent = 0;
+
+  allPoints.forEach(p => {
+    totalOpen += p.openCount;
+    totalUrgent += p.urgentCount;
+    const cur = statsByMgr.get(p.managerId) || { gardens: 0, open: 0, urgent: 0 };
+    cur.gardens++;
+    cur.open += p.openCount;
+    cur.urgent += p.urgentCount;
+    statsByMgr.set(p.managerId, cur);
+  });
+
+  const allActive = adminMapManagerFilter === 'ALL';
+  let html = `
+    <button type="button" onclick="setAdminMapManagerFilter('ALL')" class="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold border-2 transition flex items-center gap-1.5 ${allActive ? 'bg-slate-900 text-white border-slate-900 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'}">
+      <span>🌍 כל הארץ</span>
+      <span class="px-1.5 py-0.2 rounded-full text-[10px] ${allActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'}">${totalOpen}</span>
+    </button>
+  `;
+
+  areaManagersList.forEach(m => {
+    const theme = getManagerMapTheme(m.id);
+    const st = statsByMgr.get(m.id) || { gardens: 0, open: 0, urgent: 0 };
+    const isSelected = adminMapManagerFilter === m.id;
+    const regTxt = m.region === 'ALL' ? 'ארצי' : m.region;
+    html += `
+      <button type="button" onclick="setAdminMapManagerFilter('${escapeAttr(m.id)}')" style="background:${isSelected ? theme.stroke : theme.badgeBg}; color:${isSelected ? '#ffffff' : theme.badgeText}; border-color:${isSelected ? theme.stroke : theme.badgeBorder};" class="shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border-2 transition flex items-center gap-1.5 shadow-2xs">
+        <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background:${isSelected ? '#ffffff' : theme.stroke};"></span>
+        <span>${escapeHtml(m.name)}</span>
+        <span class="opacity-80 font-bold">(${escapeHtml(regTxt)})</span>
+        <span class="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold" style="background:${isSelected ? 'rgba(255,255,255,0.25)' : '#ffffff'}; color:${isSelected ? '#ffffff' : theme.stroke};">${st.open}</span>
+        ${st.urgent > 0 ? `<span class="w-2 h-2 rounded-full bg-rose-500 inline-block" title="${st.urgent} דחופות"></span>` : ''}
+      </button>
+    `;
+  });
+
+  if (statsByMgr.has('__UNASSIGNED__')) {
+    const st = statsByMgr.get('__UNASSIGNED__');
+    const isSelected = adminMapManagerFilter === '__UNASSIGNED__';
+    html += `
+      <button type="button" onclick="setAdminMapManagerFilter('__UNASSIGNED__')" class="shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border-2 transition flex items-center gap-1.5 ${isSelected ? 'bg-slate-700 text-white border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'}">
+        <span class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span>
+        <span>ללא מנהל</span>
+        <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-white text-slate-800">${st.open}</span>
+      </button>
+    `;
+  }
+
+  legendEl.innerHTML = html;
+
+  // Also update geocode button visibility/counter
+  const geoBtn = document.getElementById('adminMapGeocodeBtn');
+  if (geoBtn && !adminMapGeocodeRunning) {
+    const needGeo = gardensList.filter(g =>
+      typeof g.lat !== 'number' &&
+      g.address && g.address.trim() && g.address.trim() !== 'בבנייה' && !g.address.trim().startsWith('http')
+    ).length;
+    geoBtn.textContent = needGeo > 0 ? `📍 דייק כתובות (${needGeo})` : '✅ כל הכתובות מדויקות';
+    geoBtn.disabled = needGeo === 0;
+    geoBtn.className = needGeo > 0
+      ? 'px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 transition'
+      : 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default';
+  }
+}
+
+async function initOrUpdateAdminNationalMap(shouldFitBounds = false) {
+  const mapEl = document.getElementById('adminNationalMapCanvas');
+  const loadingEl = document.getElementById('adminMapLoadingOverlay');
+  if (!mapEl) return;
+
+  try {
+    const L = await ensureLeafletLoaded();
+    if (!adminMapInstance) {
+      adminMapInstance = L.map(mapEl, {
+        center: [31.95, 34.95],
+        zoom: 9,
+        zoomControl: true,
+        attributionControl: true
+      });
+      applyAdminMapTileLayer();
+      adminMapZonesLayer = L.layerGroup().addTo(adminMapInstance);
+      adminMapMarkersLayer = L.layerGroup().addTo(adminMapInstance);
+    }
+
+    if (loadingEl) loadingEl.classList.add('hidden');
+
+    const { points: allPoints, unmappedCount } = buildAdminMapDataset();
+    renderAdminMapManagerLegend(allPoints);
+
+    const unmappedHint = document.getElementById('adminMapUnmappedHint');
+    if (unmappedHint) {
+      if (unmappedCount > 0) {
+        unmappedHint.textContent = `(${unmappedCount} מוסדות ללא יישוב/כתובת)`;
+        unmappedHint.classList.remove('hidden');
+      } else {
+        unmappedHint.classList.add('hidden');
+      }
+    }
+
+    // Filter points according to active manager & status filters
+    const visiblePoints = allPoints.filter(p => {
+      if (adminMapManagerFilter !== 'ALL' && p.managerId !== adminMapManagerFilter) return false;
+      if (adminMapStatusFilter === 'open' && p.openCount === 0) return false;
+      if (adminMapStatusFilter === 'urgent' && p.urgentCount === 0) return false;
+      return true;
+    });
+
+    const visOpenCount = visiblePoints.reduce((s, p) => s + p.openCount, 0);
+    const visUrgentCount = visiblePoints.reduce((s, p) => s + p.urgentCount, 0);
+    const statsBadge = document.getElementById('adminMapStatsBadge');
+    if (statsBadge) {
+      statsBadge.textContent = `${visiblePoints.length} מוסדות • ${visOpenCount} פתוחות${visUrgentCount > 0 ? ` • 🔴 ${visUrgentCount} דחופות` : ''}`;
+    }
+
+    adminMapZonesLayer.clearLayers();
+    adminMapMarkersLayer.clearLayers();
+
+    // 1. Draw Soft Pastel Territories per Region/Manager
+    if (adminMapShowZones) {
+      // Group allPoints (filtered by manager if manager filter active) by region so territory shapes stay complete even when filtering open/urgent tickets
+      const zoneBuckets = new Map();
+      allPoints.forEach(p => {
+        if (adminMapManagerFilter !== 'ALL' && p.managerId !== adminMapManagerFilter) return;
+        const regKey = `${p.managerId}::${p.g.region || 'כללי'}`;
+        if (!zoneBuckets.has(regKey)) {
+          zoneBuckets.set(regKey, {
+            region: p.g.region || 'כללי',
+            managerId: p.managerId,
+            managerName: p.managerName,
+            theme: p.theme,
+            coords: [],
+            openCount: 0,
+            gardenCount: 0
+          });
+        }
+        const zb = zoneBuckets.get(regKey);
+        zb.coords.push([p.lat, p.lng]);
+        zb.openCount += p.openCount;
+        zb.gardenCount++;
+      });
+
+      zoneBuckets.forEach(zb => {
+        const polyPts = buildOrganicTerritoryPolygon(zb.coords);
+        let centroid = zb.coords[0];
+
+        if (polyPts && polyPts.length >= 3) {
+          const poly = L.polygon(polyPts, {
+            color: zb.theme.stroke,
+            weight: adminMapManagerFilter === zb.managerId ? 3 : 2,
+            opacity: 0.72,
+            dashArray: adminMapManagerFilter === zb.managerId ? null : '6, 5',
+            fillColor: zb.theme.fill,
+            fillOpacity: adminMapManagerFilter === zb.managerId ? 0.34 : 0.24,
+            smoothFactor: 1.5
+          }).addTo(adminMapZonesLayer);
+
+          poly.on('click', () => {
+            if (zb.managerId !== '__UNASSIGNED__') {
+              setAdminMapManagerFilter(zb.managerId);
+            }
+          });
+          const boundsCenter = poly.getBounds().getCenter();
+          centroid = [boundsCenter.lat, boundsCenter.lng];
+        } else if (zb.coords.length === 1) {
+          const circ = L.circle(zb.coords[0], {
+            radius: 3200,
+            color: zb.theme.stroke,
+            weight: 2,
+            opacity: 0.7,
+            dashArray: '5, 5',
+            fillColor: zb.theme.fill,
+            fillOpacity: 0.26
+          }).addTo(adminMapZonesLayer);
+          circ.on('click', () => {
+            if (zb.managerId !== '__UNASSIGNED__') {
+              setAdminMapManagerFilter(zb.managerId);
+            }
+          });
+          centroid = zb.coords[0];
+        }
+
+        // Subtle Floating Pastel Territory Pill Label
+        const labelHtml = `
+          <div style="display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transform:translate(-50%,-50%); background:${zb.theme.badgeBg}; color:${zb.theme.badgeText}; border:1.5px solid ${zb.theme.stroke}; padding:2px 8px; border-radius:9999px; font-family:'Heebo',sans-serif; font-size:11px; font-weight:800; box-shadow:0 2px 8px rgba(15,23,42,0.14); opacity:0.94;">
+            <span>👔 ${escapeHtml(zb.managerName)}</span>
+            <span style="opacity:0.75;">• ${escapeHtml(zb.region)}</span>
+            ${zb.openCount > 0 ? `<span style="background:${zb.theme.stroke}; color:#fff; padding:0 5px; border-radius:999px; font-size:10px;">${zb.openCount}</span>` : ''}
+          </div>
+        `;
+        L.marker(centroid, {
+          interactive: false,
+          zIndexOffset: -100,
+          icon: L.divIcon({
+            className: 'perach-zone-pill',
+            html: labelHtml,
+            iconSize: [0, 0]
+          })
+        }).addTo(adminMapZonesLayer);
+      });
+    }
+
+    // 2. Draw Institution Markers (ordered so quiet pins sit underneath active & urgent pins)
+    const orderedMarkers = visiblePoints.slice().sort((a, b) => {
+      if (a.urgentCount !== b.urgentCount) return a.urgentCount - b.urgentCount;
+      return a.openCount - b.openCount;
+    });
+
+    orderedMarkers.forEach(pt => {
+      const hasOpen = pt.openCount > 0;
+      const hasUrgent = pt.urgentCount > 0;
+      const theme = pt.theme;
+      let iconHtml = '';
+      let size = 18;
+      let zOffset = 100;
+
+      if (hasUrgent) {
+        size = 34;
+        zOffset = 900;
+        iconHtml = `
+          <div style="position:relative; width:34px; height:34px; display:flex; align-items:center; justify-content:center;">
+            <span class="perach-urgent-pulse" style="position:absolute; inset:0; border-radius:9999px; background:#ef4444;"></span>
+            <div style="position:relative; width:30px; height:30px; border-radius:9999px; background:#dc2626; border:3px solid #ffffff; box-shadow:0 3px 10px rgba(220,38,38,0.55); color:#ffffff; font-family:'Heebo',sans-serif; font-size:12px; font-weight:800; display:flex; align-items:center; justify-content:center;">
+              ${pt.openCount}
+            </div>
+            <span style="position:absolute; top:-2px; right:-2px; width:11px; height:11px; border-radius:9999px; background:${theme.stroke}; border:2px solid #ffffff;"></span>
+          </div>
+        `;
+      } else if (hasOpen) {
+        size = 28;
+        zOffset = 500;
+        iconHtml = `
+          <div style="width:28px; height:28px; border-radius:9999px; background:${theme.stroke}; border:2.5px solid #ffffff; box-shadow:0 3px 8px rgba(15,23,42,0.32); color:#ffffff; font-family:'Heebo',sans-serif; font-size:11px; font-weight:800; display:flex; align-items:center; justify-content:center;">
+            ${pt.openCount}
+          </div>
+        `;
+      } else {
+        size = 16;
+        zOffset = 100;
+        iconHtml = `
+          <div style="width:16px; height:16px; border-radius:9999px; background:${theme.fill}; border:2px solid ${theme.stroke}; box-shadow:0 1px 4px rgba(15,23,42,0.22); opacity:0.92;"></div>
+        `;
+      }
+
+      const marker = L.marker([pt.lat, pt.lng], {
+        zIndexOffset: zOffset,
+        icon: L.divIcon({
+          className: 'perach-map-pin-wrap',
+          html: iconHtml,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+          popupAnchor: [0, -size / 2 - 2]
+        })
+      }).addTo(adminMapMarkersLayer);
+
+      marker.bindPopup(() => buildAdminMapPopupHtml(pt), { maxWidth: 310, minWidth: 245 });
+    });
+
+    setTimeout(() => {
+      if (!adminMapInstance) return;
+      adminMapInstance.invalidateSize();
+      if (shouldFitBounds || !adminMapHasAutoFitted) {
+        adminMapHasAutoFitted = true;
+        fitAdminMapToVisible(visiblePoints);
+      }
+    }, 100);
+  } catch (err) {
+    if (loadingEl) {
+      loadingEl.innerHTML = `
+        <div class="text-2xl">⚠️</div>
+        <div class="text-xs font-extrabold text-rose-700">לא ניתן היה לטעון את המפה (בדוק חיבור לאינטרנט)</div>
+        <button type="button" onclick="adminMapLeafletPromise=null; initOrUpdateAdminNationalMap(true)" class="bg-teal-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl mt-1">נסה שוב</button>
+      `;
+      loadingEl.classList.remove('hidden');
+    }
+  }
+}
+
+function fitAdminMapToVisible(precomputedPoints = null) {
+  if (!adminMapInstance || !window.L) return;
+  let pts = precomputedPoints;
+  if (!pts) {
+    const ds = buildAdminMapDataset();
+    pts = ds.points.filter(p => {
+      if (adminMapManagerFilter !== 'ALL' && p.managerId !== adminMapManagerFilter) return false;
+      if (adminMapStatusFilter === 'open' && p.openCount === 0) return false;
+      if (adminMapStatusFilter === 'urgent' && p.urgentCount === 0) return false;
+      return true;
+    });
+  }
+  if (!pts || !pts.length) {
+    adminMapInstance.setView([31.95, 34.95], 8, { animate: true });
+    return;
+  }
+  if (pts.length === 1) {
+    adminMapInstance.flyTo([pts[0].lat, pts[0].lng], 13, { duration: 0.65 });
+    return;
+  }
+  const bounds = window.L.latLngBounds(pts.map(p => [p.lat, p.lng]));
+  adminMapInstance.flyToBounds(bounds, { padding: [46, 46], maxZoom: 14, duration: 0.65 });
+}
+
+// Optional 1-click free geocoding for institutions that have street addresses without GPS coordinates
+function cancelAdminMapGeocode() {
+  adminMapGeocodeCancelled = true;
+}
+
+async function geocodeMissingGardenAddresses() {
+  if (!isManagerMode() || adminMapGeocodeRunning) return;
+  const targets = gardensList.filter(g =>
+    typeof g.lat !== 'number' &&
+    g.address && g.address.trim() && g.address.trim() !== 'בבנייה' && !g.address.trim().startsWith('http')
+  );
+  if (!targets.length) return;
+
+  if (!confirm(`לאתר קואורדינטות מדויקות ל-${targets.length} מוסדות לפי כתובות הרחוב שלהם ולשמור בענן?
+(לוקח כ-${Math.ceil(targets.length * 1.15)} שניות — ניתן לעצור בכל רגע)`)) {
+    return;
+  }
+
+  adminMapGeocodeRunning = true;
+  adminMapGeocodeCancelled = false;
+  const progBox = document.getElementById('adminMapGeocodeProgress');
+  const progTxt = document.getElementById('adminMapGeocodeProgressText');
+  const geoBtn = document.getElementById('adminMapGeocodeBtn');
+  if (progBox) progBox.classList.remove('hidden');
+  if (geoBtn) geoBtn.disabled = true;
+
+  let updatedCount = 0;
+
+  for (let i = 0; i < targets.length; i++) {
+    if (adminMapGeocodeCancelled) break;
+    const g = targets[i];
+    if (progTxt) {
+      progTxt.textContent = `⏳ מאתר (${i + 1}/${targets.length}): ${gardenDisplayTitle(g)} — ${g.address}...`;
+    }
+    const cleanAddr = String(g.address || '').split(',')[0].trim();
+    const townStr = (g.town && g.town !== 'כללי') ? g.town : '';
+    const query = [cleanAddr, townStr, 'ישראל'].filter(Boolean).join(', ');
+    try {
+      const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=il&limit=1&q=${encodeURIComponent(query)}`, {
+        headers: { 'Accept-Language': 'he' }
+      });
+      if (resp.ok) {
+        const arr = await resp.json();
+        if (Array.isArray(arr) && arr.length > 0) {
+          const lat = parseFloat(arr[0].lat);
+          const lng = parseFloat(arr[0].lon);
+          if (lat > 29.4 && lat < 33.4 && lng > 34.2 && lng < 35.95) {
+            g.lat = lat;
+            g.lng = lng;
+            updatedCount++;
+            initOrUpdateAdminNationalMap(false);
+          }
+        }
+      }
+    } catch (e) {}
+
+    if (i < targets.length - 1 && !adminMapGeocodeCancelled) {
+      await new Promise(r => setTimeout(r, 1100));
+    }
+  }
+
+  adminMapGeocodeRunning = false;
+  if (progBox) progBox.classList.add('hidden');
+  if (updatedCount > 0) {
+    await persistDirectoryState(null, `עודכנו מיקומים מדויקים ל-${updatedCount} מוסדות`);
+    initOrUpdateAdminNationalMap(true);
+  } else {
+    initOrUpdateAdminNationalMap(false);
+  }
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && isAdminMapFullscreen()) {
+    setAdminMapFullscreen(false);
+  }
+});
 
 // ==================== NEW TICKET MODAL (REQUIRES TEACHER OR MANAGER MODE) ====================
 function checkNewTicketDuplicates() {
