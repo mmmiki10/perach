@@ -1,4 +1,4 @@
-// Perach App Core v34
+// Perach App Core v36
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -16,6 +16,7 @@ const STORAGE_KEY_MY_INSTITUTIONS = 'perach_shomron_my_institutions_v1';
 const STORAGE_KEY_DAILY_ROUTE = 'perach_shomron_daily_route_v1';
 const STORAGE_KEY_MATERIALS_DICT = 'perach_shomron_materials_dict_v1';
 const STORAGE_KEY_SHOPPING_ITEMS = 'perach_shomron_shopping_items_v1';
+const STORAGE_KEY_GARDENS_HISTORY = 'perach_shomron_gardens_history_v1';
 
 const STORAGE_KEY_MANAGER_PIN = 'perach_shomron_manager_pin_v5';
 const STORAGE_KEY_TEACHER_PIN = 'perach_shomron_teacher_pin_v5';
@@ -97,6 +98,8 @@ let regionsList = [...DEFAULT_REGIONS];
 let areaManagersList = [...DEFAULT_MANAGERS];
 let staffList = [...DEFAULT_STAFF];
 let gardensList = [];
+let gardensHistory = [];
+let pendingImportedBackup = null;
 let offlineOutbox = [];
 let ticketMetaMap = {};
 let homeRegion = '';
@@ -228,12 +231,13 @@ function savePersistentBackup(snapshot) {
 
 function updateRestoreBackupButtonUi() {
   const btn = document.getElementById('restoreLastBackupBtn');
-  if (!btn) return;
-  let hasBackup = false;
-  try {
-    hasBackup = Boolean(localStorage.getItem(STORAGE_KEY_LAST_BACKUP));
-  } catch (e) {}
-  btn.classList.toggle('hidden', !hasBackup);
+  if (btn) {
+    btn.classList.remove('hidden');
+  }
+  const menuBadge = document.getElementById('menuBackupHistoryBadge');
+  if (menuBadge) {
+    menuBadge.textContent = String(Array.isArray(gardensHistory) ? gardensHistory.length : 0);
+  }
 }
 
 function clearUndoTimers() {
@@ -358,52 +362,625 @@ async function triggerUndoAction() {
   }
 }
 
-async function restoreLastSavedBackup() {
-  if (!isManagerMode()) return;
-  let raw = null;
+function restoreLastSavedBackup() {
+  openBackupRestoreModal();
+}
+
+// ==================== TIME MACHINE & INSTITUTIONS FILE VAULT (BACKUP / RESTORE) ====================
+const MAX_GARDENS_HISTORY_ENTRIES = 20;
+
+function getSeedInstitutionsFromFile() {
+  if (Array.isArray(window.PERACH_SEED_INSTITUTIONS) && window.PERACH_SEED_INSTITUTIONS.length > 0) {
+    return window.PERACH_SEED_INSTITUTIONS.map((item, i) => normalizeGarden(item, i));
+  }
+  return [];
+}
+
+function getSeedRegionsFromFile() {
+  if (Array.isArray(window.PERACH_SEED_REGIONS) && window.PERACH_SEED_REGIONS.length > 0) {
+    return window.PERACH_SEED_REGIONS.map(r => String(r || '').trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function gardenIdentityKey(g) {
+  const disp = normalizeHebrewFinals(normalizeSearchText(gardenDisplayTitle(g)));
+  const town = normalizeHebrewFinals(normalizeSearchText(g.town || ''));
+  const addr = normalizeAddressForCompare(g.address || '', g.town || '');
+  return `${disp}::${town}::${addr}`;
+}
+
+function countMissingGardensFromSource(sourceGardens) {
+  if (!Array.isArray(sourceGardens) || !sourceGardens.length) return 0;
+  const existingIds = new Set(gardensList.map(g => g.id).filter(Boolean));
+  const existingKeys = new Set(gardensList.map(gardenIdentityKey));
+  let missing = 0;
+  sourceGardens.forEach(item => {
+    const norm = normalizeGarden(item);
+    if ((norm.id && existingIds.has(norm.id)) || existingKeys.has(gardenIdentityKey(norm))) return;
+    missing++;
+  });
+  return missing;
+}
+
+function computeGardensSignature(list) {
+  if (!Array.isArray(list)) return '0#';
+  return list.length + '#' + list
+    .map(g => `${g.id || ''}|${g.name || ''}|${g.town || ''}|${g.region || ''}|${g.address || ''}|${g.lat ?? ''}|${g.lng ?? ''}`)
+    .sort()
+    .join('~');
+}
+
+function normalizeHistoryEntry(entry, idx = 0) {
+  if (!entry || typeof entry !== 'object') return null;
+  const gArr = Array.isArray(entry.gardens)
+    ? entry.gardens.map((g, i) => normalizeGarden(g, i))
+    : [];
+  const rArr = Array.isArray(entry.regions) && entry.regions.length
+    ? entry.regions.map(x => String(x || '').trim()).filter(Boolean)
+    : [];
+  const mArr = Array.isArray(entry.managers)
+    ? entry.managers.map(normalizeManager)
+    : [];
+  const sArr = Array.isArray(entry.staff) && entry.staff.length
+    ? entry.staff.map(x => String(x || '').trim()).filter(Boolean)
+    : [];
+  return {
+    id: String(entry.id || ('hist-' + idx + '-' + Date.now())),
+    timestamp: String(entry.timestamp || new Date().toISOString()),
+    label: String(entry.label || 'נקודת שחזור אוטומטית'),
+    pinned: Boolean(entry.pinned),
+    count: gArr.length,
+    sig: String(entry.sig || computeGardensSignature(gArr)),
+    gardens: gArr,
+    regions: rArr,
+    managers: mArr,
+    staff: sArr
+  };
+}
+
+function pruneGardensHistory(entries) {
+  const valid = (Array.isArray(entries) ? entries : [])
+    .map((e, i) => normalizeHistoryEntry(e, i))
+    .filter(e => e && e.gardens.length > 0);
+
+  // Deduplicate by id
+  const byId = new Map();
+  valid.forEach(e => {
+    if (!byId.has(e.id)) byId.set(e.id, e);
+  });
+
+  // Sort newest first
+  const sorted = Array.from(byId.values()).sort((a, b) =>
+    String(b.timestamp || '').localeCompare(String(a.timestamp || ''))
+  );
+
+  // Always protect the Peak (highest institution count ever seen) so big drops can ALWAYS be rolled back!
+  let peakEntry = null;
+  sorted.forEach(e => {
+    if (!peakEntry || e.count > peakEntry.count) {
+      peakEntry = e;
+    }
+  });
+
+  if (sorted.length <= MAX_GARDENS_HISTORY_ENTRIES) {
+    return sorted;
+  }
+
+  const protectedIds = new Set();
+  if (peakEntry) protectedIds.add(peakEntry.id);
+  // Protect up to 8 pinned manual/emergency checkpoints
+  let pinnedKept = 0;
+  sorted.forEach(e => {
+    if (e.pinned && pinnedKept < 8) {
+      protectedIds.add(e.id);
+      pinnedKept++;
+    }
+  });
+
+  const kept = [];
+  for (const e of sorted) {
+    if (protectedIds.has(e.id)) {
+      kept.push(e);
+    }
+  }
+  for (const e of sorted) {
+    if (kept.length >= MAX_GARDENS_HISTORY_ENTRIES) break;
+    if (!protectedIds.has(e.id)) {
+      kept.push(e);
+      protectedIds.add(e.id);
+    }
+  }
+
+  return kept.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+}
+
+function recordGardensHistorySnapshot(label, options = {}) {
+  const srcGardens = Array.isArray(options.gardens) ? options.gardens : gardensList;
+  const srcRegions = Array.isArray(options.regions) ? options.regions : regionsList;
+  const srcManagers = Array.isArray(options.managers) ? options.managers : areaManagersList;
+  const srcStaff = Array.isArray(options.staff) ? options.staff : staffList;
+  const pinned = Boolean(options.pinned);
+  const force = Boolean(options.force);
+
+  if (!srcGardens || srcGardens.length === 0) return false;
+
+  const sig = computeGardensSignature(srcGardens);
+  if (!force && gardensHistory.length > 0 && gardensHistory[0].sig === sig && !pinned) {
+    return false;
+  }
+
+  const entry = normalizeHistoryEntry({
+    id: makeId('snap'),
+    timestamp: new Date().toISOString(),
+    label: label || 'נקודת שחזור אוטומטית',
+    pinned,
+    sig,
+    gardens: JSON.parse(JSON.stringify(srcGardens)),
+    regions: JSON.parse(JSON.stringify(srcRegions)),
+    managers: JSON.parse(JSON.stringify(srcManagers)),
+    staff: JSON.parse(JSON.stringify(srcStaff))
+  });
+
+  gardensHistory = pruneGardensHistory([entry, ...gardensHistory]);
+  saveGardensHistoryLocal();
+  updateRestoreBackupButtonUi();
+  return true;
+}
+
+function loadGardensHistoryLocal() {
   try {
-    raw = localStorage.getItem(STORAGE_KEY_LAST_BACKUP);
+    const raw = localStorage.getItem(STORAGE_KEY_GARDENS_HISTORY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        gardensHistory = pruneGardensHistory(parsed);
+        return;
+      }
+    }
   } catch (e) {}
-  if (!raw) {
-    alert('לא נמצא גיבוי קודם בזיכרון המכשיר.');
-    return;
-  }
-  let snap = null;
+  gardensHistory = [];
+}
+
+function saveGardensHistoryLocal() {
   try {
-    snap = JSON.parse(raw);
+    localStorage.setItem(STORAGE_KEY_GARDENS_HISTORY, JSON.stringify(gardensHistory));
   } catch (e) {
-    alert('קובץ הגיבוי המקומי פגום.');
+    // Fallback: keep top 6 snapshots including peak if localStorage is tight
+    try {
+      const slim = pruneGardensHistory(gardensHistory).slice(0, 6);
+      localStorage.setItem(STORAGE_KEY_GARDENS_HISTORY, JSON.stringify(slim));
+    } catch (e2) {}
+  }
+}
+
+function mergeCloudGardensHistory(cloudEntries) {
+  if (!Array.isArray(cloudEntries)) return;
+  const combined = [...gardensHistory, ...cloudEntries];
+  gardensHistory = pruneGardensHistory(combined);
+  saveGardensHistoryLocal();
+  updateRestoreBackupButtonUi();
+}
+
+function queueGardensHistoryCloudSync() {
+  enqueueOfflineOp({
+    type: 'upsert_directory',
+    key: 'gardens_history',
+    payload: [{ key: 'gardens_history', value: gardensHistory, updated_at: new Date().toISOString() }]
+  });
+}
+
+function openBackupRestoreModal() {
+  if (!isManagerMode()) {
+    openPinUnlockModal(() => openBackupRestoreModal(), 'manager', true);
     return;
   }
-  const gCount = Array.isArray(snap.gardensList) ? snap.gardensList.length : 0;
-  const tCount = Array.isArray(snap.tickets) ? snap.tickets.length : 0;
-  if (!confirm(`לשחזר את הגיבוי האחרון שנשמר במכשיר?\n(${gCount} גנים ו-${tCount} קריאות)`)) {
+  pendingImportedBackup = null;
+  const impPreview = document.getElementById('brImportPreviewBox');
+  if (impPreview) impPreview.classList.add('hidden');
+  const noteInp = document.getElementById('brManualCheckpointNote');
+  if (noteInp) noteInp.value = '';
+  renderBackupRestoreModal();
+  document.getElementById('backupRestoreModal')?.classList.remove('hidden');
+}
+
+function closeBackupRestoreModal() {
+  document.getElementById('backupRestoreModal')?.classList.add('hidden');
+  pendingImportedBackup = null;
+  flushPendingSyncIfIdle();
+}
+
+async function createManualBackupCheckpoint() {
+  if (!isManagerMode()) return;
+  if (!gardensList.length) {
+    alert('אין כרגע מוסדות לשמור בנקודת שחזור.');
+    return;
+  }
+  const noteInp = document.getElementById('brManualCheckpointNote');
+  const customNote = (noteInp ? noteInp.value : '').trim();
+  const label = customNote ? `📌 גיבוי ידני: ${customNote}` : '📌 גיבוי ידני (נקודת שחזור נעוצה)';
+
+  recordGardensHistorySnapshot(label, { pinned: true, force: true });
+  queueGardensHistoryCloudSync();
+  if (noteInp) noteInp.value = '';
+  renderBackupRestoreModal();
+  await commitOutboxNow();
+}
+
+async function deleteHistorySnapshot(snapId) {
+  if (!isManagerMode()) return;
+  const target = gardensHistory.find(h => h.id === snapId);
+  if (!target) return;
+  if (!confirm(`למחוק את נקודת השחזור "${target.label}" (${target.count} מוסדות)?`)) return;
+  gardensHistory = gardensHistory.filter(h => h.id !== snapId);
+  saveGardensHistoryLocal();
+  updateRestoreBackupButtonUi();
+  queueGardensHistoryCloudSync();
+  renderBackupRestoreModal();
+  await commitOutboxNow();
+}
+
+async function applyInstitutionsRestore(sourceGardens, sourceRegions, sourceManagers, sourceStaff, mode, sourceLabel) {
+  if (!isManagerMode()) return;
+  const normalizedSource = (Array.isArray(sourceGardens) ? sourceGardens : []).map((g, i) => normalizeGarden(g, i));
+  if (!normalizedSource.length) {
+    alert('לא נמצאו מוסדות לשחזור במקור שנבחר.');
+    return;
+  }
+
+  if (mode === 'missing') {
+    const existingIds = new Set(gardensList.map(g => g.id).filter(Boolean));
+    const existingKeys = new Set(gardensList.map(gardenIdentityKey));
+    const toAdd = [];
+    normalizedSource.forEach(g => {
+      if ((g.id && existingIds.has(g.id)) || existingKeys.has(gardenIdentityKey(g))) return;
+      toAdd.push(g);
+      if (g.id) existingIds.add(g.id);
+      existingKeys.add(gardenIdentityKey(g));
+    });
+
+    if (!toAdd.length) {
+      alert('כל המוסדות מהגיבוי הזה כבר קיימים במערכת — אין מוסדות חסרים להשלים.');
+      return;
+    }
+
+    if (!confirm(`להשלים ${toAdd.length} מוסדות חסרים מתוך "${sourceLabel}"?
+המוסדות הקיימים שלך (${gardensList.length}) לא יימחקו.`)) {
+      return;
+    }
+
+    await flushPreviousUndoIfPending();
+    const undoSnap = cloneStateSnapshot(`הושלמו ${toAdd.length} מוסדות חסרים`);
+    recordGardensHistorySnapshot(`לפני השלמת ${toAdd.length} חסרים מ-${sourceLabel}`, { force: true });
+
+    gardensList = [...toAdd, ...gardensList];
+    const regSet = new Set(regionsList);
+    toAdd.forEach(g => { if (g.region) regSet.add(g.region); });
+    if (Array.isArray(sourceRegions)) sourceRegions.forEach(r => { if (r) regSet.add(r); });
+    regionsList = Array.from(regSet);
+
+    await persistDirectoryState(undoSnap, `✅ הושלמו ${toAdd.length} מוסדות חסרים (סה״כ ${gardensList.length})`);
+    renderBackupRestoreModal();
+    const dirModal = document.getElementById('directoryModal');
+    if (dirModal && !dirModal.classList.contains('hidden')) renderDirectoryLists();
+    return;
+  }
+
+  // Full Rollback mode
+  if (!confirm(`⚠️ שחזור מלא מ-"${sourceLabel}"?
+
+הרשימה תחזור מ-${gardensList.length} מוסדות אל ${normalizedSource.length} מוסדות.
+(המצב הנוכחי יישמר אוטומטית כנקודת שחזור לפני הפעולה, ויש גם 5 שניות לביטול)`)) {
     return;
   }
 
   await flushPreviousUndoIfPending();
-  const beforeRestoreSnap = cloneStateSnapshot('לפני שחזור גיבוי');
+  const undoSnap = cloneStateSnapshot(`שחזור מלא (${normalizedSource.length} מוסדות)`);
+  recordGardensHistorySnapshot(`לפני שחזור מלא ל-${normalizedSource.length} מוסדות`, { pinned: true, force: true });
 
-  tickets = Array.isArray(snap.tickets) ? snap.tickets : tickets;
-  regionsList = Array.isArray(snap.regionsList) ? snap.regionsList : regionsList;
-  areaManagersList = Array.isArray(snap.areaManagersList) ? snap.areaManagersList : areaManagersList;
-  staffList = Array.isArray(snap.staffList) ? snap.staffList : staffList;
-  gardensList = Array.isArray(snap.gardensList) ? snap.gardensList : gardensList;
-  invalidatePerfCaches();
+  gardensList = normalizedSource;
+  if (Array.isArray(sourceRegions) && sourceRegions.length) {
+    regionsList = [...sourceRegions];
+  } else {
+    const regSet = new Set(regionsList);
+    gardensList.forEach(g => { if (g.region) regSet.add(g.region); });
+    regionsList = Array.from(regSet);
+  }
+  if (Array.isArray(sourceManagers) && sourceManagers.length) {
+    areaManagersList = sourceManagers.map(normalizeManager);
+  }
+  if (Array.isArray(sourceStaff) && sourceStaff.length) {
+    staffList = [...sourceStaff];
+  }
 
+  await persistDirectoryState(undoSnap, `⏪ שוחזרו ${gardensList.length} מוסדות מ-${sourceLabel}`);
+  renderBackupRestoreModal();
+  const dirModal = document.getElementById('directoryModal');
+  if (dirModal && !dirModal.classList.contains('hidden')) renderDirectoryLists();
+}
+
+async function restoreFromHistorySnapshot(snapId, mode = 'missing') {
+  const entry = gardensHistory.find(h => h.id === snapId);
+  if (!entry) return;
+  const label = `${entry.label} (${formatDateTimeShortHe(entry.timestamp)})`;
+  await applyInstitutionsRestore(entry.gardens, entry.regions, entry.managers, entry.staff, mode, label);
+}
+
+async function restoreFromSeedFile(mode = 'missing') {
+  const seedGardens = getSeedInstitutionsFromFile();
+  const seedRegions = getSeedRegionsFromFile();
+  const seedManagers = Array.isArray(window.PERACH_SEED_MANAGERS) ? window.PERACH_SEED_MANAGERS : [];
+  const seedStaff = Array.isArray(window.PERACH_SEED_STAFF) ? window.PERACH_SEED_STAFF : [];
+  await applyInstitutionsRestore(seedGardens, seedRegions, seedManagers, seedStaff, mode, 'קובץ הקוד (institutions-data.js)');
+}
+
+function triggerFileDownload(filename, contentStr, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([contentStr], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function downloadInstitutionsDataJsFile() {
+  if (!isManagerMode()) return;
   const nowIso = new Date().toISOString();
-  const payload = [
-    { key: 'regions', value: regionsList, updated_at: nowIso },
-    { key: 'area_managers', value: areaManagersList, updated_at: nowIso },
-    { key: 'gardens', value: gardensList, updated_at: nowIso },
-    { key: 'staff', value: staffList, updated_at: nowIso }
-  ];
-  enqueueOfflineOp({ type: 'upsert_directory', key: 'directory_bundle', payload });
-  saveLocalCache();
-  syncDirectoryControls();
-  renderDirectoryLists();
-  renderAll();
-  startUndoWindow(beforeRestoreSnap, `שוחזרו ${gCount} גנים מהגיבוי`);
+  const cleanGardens = gardensList.map(g => ({
+    id: g.id,
+    name: g.name,
+    town: g.town,
+    region: g.region,
+    address: g.address || '',
+    lat: typeof g.lat === 'number' ? g.lat : null,
+    lng: typeof g.lng === 'number' ? g.lng : null,
+    contact_name: g.contact_name || '',
+    contact_phone: g.contact_phone || '',
+    gate_code: g.gate_code || '',
+    building_notes: g.building_notes || ''
+  }));
+
+  const fileContent = [
+    '// Perach Institutions Data Vault (קובץ מוסדות קבוע בקוד)',
+    `// יוצא מהאפליקציה בתאריך: ${formatDateTimeShortHe(nowIso)} (${cleanGardens.length} מוסדות, ${regionsList.length} אזורים)`,
+    '// להעלאה ל-GitHub בתיקייה הראשית של הפרויקט (מחליף את institutions-data.js הקיים)',
+    '',
+    'window.PERACH_SEED_META = ' + JSON.stringify({
+      exported_at: nowIso,
+      institutions_count: cleanGardens.length,
+      regions_count: regionsList.length,
+      source: 'perach_app_export'
+    }, null, 2) + ';',
+    '',
+    'window.PERACH_SEED_REGIONS = ' + JSON.stringify(regionsList, null, 2) + ';',
+    '',
+    'window.PERACH_SEED_MANAGERS = ' + JSON.stringify(areaManagersList, null, 2) + ';',
+    '',
+    'window.PERACH_SEED_STAFF = ' + JSON.stringify(staffList, null, 2) + ';',
+    '',
+    'window.PERACH_SEED_INSTITUTIONS = ' + JSON.stringify(cleanGardens, null, 2) + ';',
+    ''
+  ].join('\n');
+
+  triggerFileDownload('institutions-data.js', fileContent, 'application/javascript;charset=utf-8');
+}
+
+function downloadFullJsonBackup() {
+  if (!isManagerMode()) return;
+  const nowIso = new Date().toISOString();
+  const datePart = nowIso.slice(0, 10);
+  const backupObj = {
+    app: 'perach-maintenance',
+    version: 36,
+    exported_at: nowIso,
+    regions: regionsList,
+    managers: areaManagersList,
+    staff: staffList,
+    gardens: gardensList,
+    tickets: tickets,
+    shoppingItems: shoppingItems,
+    materialsDictionary: materialsDictionary,
+    ticketMetaMap: ticketMetaMap
+  };
+  triggerFileDownload(
+    `perach-backup-${datePart}-${gardensList.length}-institutions.json`,
+    JSON.stringify(backupObj, null, 2),
+    'application/json;charset=utf-8'
+  );
+}
+
+function parseImportedBackupText(rawText, fileName = '') {
+  const txt = String(rawText || '').trim();
+  if (!txt) return null;
+
+  // 1. Try standard JSON backup first
+  try {
+    const parsed = JSON.parse(txt);
+    if (Array.isArray(parsed)) {
+      return {
+        label: fileName || 'קובץ JSON',
+        gardens: parsed.map((g, i) => normalizeGarden(g, i)),
+        regions: [],
+        managers: [],
+        staff: [],
+        tickets: []
+      };
+    }
+    if (parsed && typeof parsed === 'object') {
+      const gArr = Array.isArray(parsed.gardens)
+        ? parsed.gardens
+        : (Array.isArray(parsed.gardensList) ? parsed.gardensList : []);
+      if (gArr.length > 0) {
+        return {
+          label: fileName || 'גיבוי JSON',
+          exported_at: parsed.exported_at || parsed.timestamp || '',
+          gardens: gArr.map((g, i) => normalizeGarden(g, i)),
+          regions: Array.isArray(parsed.regions) ? parsed.regions : (Array.isArray(parsed.regionsList) ? parsed.regionsList : []),
+          managers: Array.isArray(parsed.managers) ? parsed.managers : (Array.isArray(parsed.areaManagersList) ? parsed.areaManagersList : []),
+          staff: Array.isArray(parsed.staff) ? parsed.staff : (Array.isArray(parsed.staffList) ? parsed.staffList : []),
+          tickets: Array.isArray(parsed.tickets) ? parsed.tickets : []
+        };
+      }
+    }
+  } catch (e) {}
+
+  // 2. Try parsing an exported institutions-data.js file
+  const extractJsJsonArray = (varName) => {
+    const rx = new RegExp(`window\\.${varName}\\s*=\\s*(\\[[\\s\\S]*?\\]);`);
+    const m = txt.match(rx);
+    if (!m || !m[1]) return [];
+    try {
+      return JSON.parse(m[1]);
+    } catch (err) {
+      return [];
+    }
+  };
+
+  const jsGardens = extractJsJsonArray('PERACH_SEED_INSTITUTIONS');
+  if (jsGardens.length > 0) {
+    return {
+      label: fileName || 'institutions-data.js',
+      gardens: jsGardens.map((g, i) => normalizeGarden(g, i)),
+      regions: extractJsJsonArray('PERACH_SEED_REGIONS'),
+      managers: extractJsJsonArray('PERACH_SEED_MANAGERS'),
+      staff: extractJsJsonArray('PERACH_SEED_STAFF'),
+      tickets: []
+    };
+  }
+
+  return null;
+}
+
+function handleBackupFileImport(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  event.target.value = '';
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const parsed = parseImportedBackupText(e.target.result, file.name);
+    if (!parsed || !parsed.gardens || !parsed.gardens.length) {
+      alert('לא זוהתה רשימת מוסדות תקינה בקובץ שנבחר. נא לבחור קובץ JSON או institutions-data.js שיוצא מהאפליקציה.');
+      return;
+    }
+    pendingImportedBackup = parsed;
+    const missingCount = countMissingGardensFromSource(parsed.gardens);
+    const box = document.getElementById('brImportPreviewBox');
+    const txtEl = document.getElementById('brImportPreviewText');
+    const missBtn = document.getElementById('brImportMissingBtn');
+    if (txtEl) {
+      txtEl.innerHTML = `נמצאו <b>${parsed.gardens.length} מוסדות</b> בקובץ <b>${escapeHtml(file.name)}</b>` +
+        (missingCount > 0 ? ` — מתוכם <b class="text-emerald-700">${missingCount} מוסדות שחסרים כרגע אצלך!</b>` : ' (כולם כבר קיימים כרגע).');
+    }
+    if (missBtn) {
+      missBtn.textContent = missingCount > 0 ? `➕ השלם ${missingCount} חסרים מהקובץ` : '➕ השלם חסרים (0)';
+    }
+    if (box) box.classList.remove('hidden');
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+async function applyPendingImportedBackup(mode = 'missing') {
+  if (!pendingImportedBackup) return;
+  const data = pendingImportedBackup;
+  await applyInstitutionsRestore(data.gardens, data.regions, data.managers, data.staff, mode, `הקובץ ${data.label}`);
+  pendingImportedBackup = null;
+  document.getElementById('brImportPreviewBox')?.classList.add('hidden');
+}
+
+function renderBackupRestoreModal() {
+  const curCountEl = document.getElementById('brCurrentCount');
+  const seedInfoEl = document.getElementById('brSeedFileInfo');
+  const seedMissingBtn = document.getElementById('brSeedRestoreMissingBtn');
+  const listEl = document.getElementById('brHistoryTimelineList');
+
+  if (curCountEl) {
+    curCountEl.textContent = `${gardensList.length} מוסדות • ${getAllRegions().length} אזורים`;
+  }
+
+  const seedGardens = getSeedInstitutionsFromFile();
+  const seedMissing = countMissingGardensFromSource(seedGardens);
+  const seedMeta = window.PERACH_SEED_META || {};
+  const seedDateStr = seedMeta.exported_at ? formatDateTimeShortHe(seedMeta.exported_at) : '';
+  const hasSeedData = seedGardens.length > 0;
+  const seedFullBtn = document.getElementById('brSeedRestoreFullBtn');
+
+  if (seedInfoEl) {
+    seedInfoEl.innerHTML = hasSeedData
+      ? `שמורים בקובץ <b>${seedGardens.length} מוסדות</b>${seedDateStr ? ` (עודכן: ${escapeHtml(seedDateStr)})` : ''}${seedMissing > 0 ? ` • <b class="text-amber-800">${seedMissing} חסרים כרגע בענן!</b>` : ' • <span class="text-emerald-700 font-bold">תואם למצב הקיים</span>'}`
+      : `הקובץ כרגע <b>ריק בכוונה</b> (לא דורס כלום). לחץ <b>💾 הורד קובץ מוסדות לקוד</b> והעלה ל-GitHub כדי לשמור שם קבוע את כל <b>${gardensList.length} המוסדות</b> האמיתיים שלך!`;
+  }
+  if (seedMissingBtn) {
+    seedMissingBtn.disabled = !hasSeedData;
+    seedMissingBtn.classList.toggle('opacity-50', !hasSeedData);
+    seedMissingBtn.classList.toggle('cursor-not-allowed', !hasSeedData);
+    seedMissingBtn.textContent = hasSeedData
+      ? (seedMissing > 0 ? `➕ השלם ${seedMissing} חסרים מהקובץ` : '➕ השלם חסרים (0)')
+      : '➕ השלם מהקובץ (ריק)';
+  }
+  if (seedFullBtn) {
+    seedFullBtn.disabled = !hasSeedData;
+    seedFullBtn.classList.toggle('opacity-50', !hasSeedData);
+    seedFullBtn.classList.toggle('cursor-not-allowed', !hasSeedData);
+  }
+
+  if (!listEl) return;
+
+  if (!gardensHistory.length) {
+    listEl.innerHTML = `
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center space-y-1.5">
+        <div class="text-2xl">⏳</div>
+        <div class="text-xs font-extrabold text-slate-700">עדיין לא נשמרו נקודות שחזור בציר הזמן</div>
+        <p class="text-[11px] text-slate-500">לחץ למעלה על <b>📸 צור נקודת שחזור עכשיו</b> כדי לנעול את המצב הקיים, ומעכשיו כל שינוי במוסדות יישמר כאן אוטומטית.</p>
+      </div>
+    `;
+    return;
+  }
+
+  let peakCount = 0;
+  gardensHistory.forEach(h => { if (h.count > peakCount) peakCount = h.count; });
+
+  listEl.innerHTML = gardensHistory.map(h => {
+    const missingFromSnap = countMissingGardensFromSource(h.gardens);
+    const diff = h.count - gardensList.length;
+    const isPeak = h.count === peakCount && peakCount > 0;
+    const diffBadge = diff > 0
+      ? `<span class="text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 rounded-full">+${diff} מוסדות מהיום</span>`
+      : (diff < 0 ? `<span class="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">${diff}</span>` : `<span class="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">אותו מספר</span>`);
+
+    return `
+      <div class="bg-white rounded-2xl p-3 border-2 ${isPeak ? 'border-amber-400 shadow-xs' : (h.pinned ? 'border-teal-300' : 'border-slate-200')} space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${isPeak ? '<span class="text-[10px] font-extrabold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full">🏆 שיא מוגן</span>' : ''}
+              ${h.pinned ? '<span class="text-[10px] font-extrabold bg-teal-100 text-teal-900 px-2 py-0.5 rounded-full">📌 נעוץ</span>' : ''}
+              <span class="text-xs font-extrabold text-slate-900">${escapeHtml(h.label)}</span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap mt-1 text-[11px] font-bold text-slate-600">
+              <span>🕒 ${escapeHtml(formatDateTimeShortHe(h.timestamp))}</span>
+              <span>•</span>
+              <span class="text-teal-900 font-extrabold">🏫 ${h.count} מוסדות</span>
+              ${diffBadge}
+            </div>
+          </div>
+          <button type="button" onclick="deleteHistorySnapshot('${escapeAttr(h.id)}')" title="מחק נקודת שחזור" class="text-slate-400 hover:text-rose-600 text-xs font-extrabold px-1.5 py-1 rounded-lg">✕</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
+          <button type="button" onclick="restoreFromHistorySnapshot('${escapeAttr(h.id)}', 'missing')" class="flex-1 ${missingFromSnap > 0 ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-100 text-slate-500'} text-[11px] font-extrabold py-2 px-2.5 rounded-xl transition">
+            ${missingFromSnap > 0 ? `➕ השלם ${missingFromSnap} מוסדות חסרים` : '✓ כל המוסדות קיימים'}
+          </button>
+          <button type="button" onclick="restoreFromHistorySnapshot('${escapeAttr(h.id)}', 'full')" class="bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-extrabold py-2 px-3 rounded-xl transition">
+            ⏪ שחזור מלא
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
 }
 
 // ==================== 3-ROLE AUTH GATE & PIN SECURITY ====================
@@ -936,7 +1513,7 @@ function lockEditMode() {
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_OPEN_KEY);
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_TAB_KEY);
   } catch (e) {}
-  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal'].forEach(id => {
+  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal', 'backupRestoreModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
@@ -1794,7 +2371,7 @@ function buildNavigationInfo(gardenObj, fallbackLabel, fallbackTown) {
 }
 
 function isAnyModalOpen() {
-  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal'];
+  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal', 'backupRestoreModal'];
   return modalIds.some(id => {
     const el = document.getElementById(id);
     return el && !el.classList.contains('hidden');
@@ -2182,7 +2759,16 @@ function getTownsForRegion(regionFilter = 'ALL') {
 
 function loadLocalCache() {
   loadTeamLeadAlertConfig();
-  gardensList = DEFAULT_GARDEN_STRINGS.map((s, i) => normalizeGarden(s, i));
+  const seedRegs = getSeedRegionsFromFile();
+  regionsList = seedRegs.length ? seedRegs : [...DEFAULT_REGIONS];
+  gardensList = getSeedInstitutionsFromFile();
+  if (Array.isArray(window.PERACH_SEED_MANAGERS) && window.PERACH_SEED_MANAGERS.length) {
+    areaManagersList = window.PERACH_SEED_MANAGERS.map(normalizeManager);
+  }
+  if (Array.isArray(window.PERACH_SEED_STAFF) && window.PERACH_SEED_STAFF.length) {
+    staffList = [...window.PERACH_SEED_STAFF];
+  }
+  loadGardensHistoryLocal();
 
   try {
     const ob = localStorage.getItem(STORAGE_KEY_OUTBOX);
@@ -2788,6 +3374,7 @@ async function syncFromCloud(seedIfEmpty = false) {
     const regionsRow = rows.find(r => r.key === 'regions');
     const managersRow = rows.find(r => r.key === 'area_managers');
     const gardensRow = rows.find(r => r.key === 'gardens');
+    const gardensHistoryRow = rows.find(r => r.key === 'gardens_history');
     const staffRow = rows.find(r => r.key === 'staff');
     const ticketMetaRow = rows.find(r => r.key === 'ticket_meta');
     const materialsDictRow = rows.find(r => r.key === 'materials_dictionary');
@@ -2811,10 +3398,35 @@ async function syncFromCloud(seedIfEmpty = false) {
       upserts.push({ key: 'area_managers', value: areaManagersList, updated_at: new Date().toISOString() });
     }
 
+    if (gardensHistoryRow && Array.isArray(gardensHistoryRow.value)) {
+      mergeCloudGardensHistory(gardensHistoryRow.value);
+    }
+
     if (gardensRow && Array.isArray(gardensRow.value)) {
-      gardensList = gardensRow.value.map((item, i) => normalizeGarden(item, i));
-    } else if (seedIfEmpty) {
+      const incomingGardens = gardensRow.value.map((item, i) => normalizeGarden(item, i));
+      // Emergency Mass-Drop Guard: if cloud dropped >= 3 institutions compared to our current list, pin a snapshot BEFORE applying!
+      if (gardensList.length > 0 && (gardensList.length - incomingGardens.length) >= 3) {
+        recordGardensHistorySnapshot(
+          `🛡️ גיבוי חירום אוטומטי לפני ירידה מ-${gardensList.length} ל-${incomingGardens.length}`,
+          { pinned: true, force: true }
+        );
+        upserts.push({ key: 'gardens_history', value: gardensHistory, updated_at: new Date().toISOString() });
+      }
+      if (incomingGardens.length > 0) {
+        gardensList = incomingGardens;
+      } else if (gardensList.length === 0) {
+        gardensList = getSeedInstitutionsFromFile();
+      }
+    } else if (seedIfEmpty && gardensList.length > 0) {
       upserts.push({ key: 'gardens', value: gardensList, updated_at: new Date().toISOString() });
+    }
+
+    // Ensure at least one baseline snapshot exists in Time Machine (both local + cloud)
+    if (gardensList.length > 0 && gardensHistory.length === 0) {
+      recordGardensHistorySnapshot(`נקודת בסיס ראשונית (${gardensList.length} מוסדות)`, { pinned: true, force: true });
+      upserts.push({ key: 'gardens_history', value: gardensHistory, updated_at: new Date().toISOString() });
+    } else if (!gardensHistoryRow && gardensHistory.length > 0 && seedIfEmpty) {
+      upserts.push({ key: 'gardens_history', value: gardensHistory, updated_at: new Date().toISOString() });
     }
 
     if (staffRow && Array.isArray(staffRow.value) && staffRow.value.length) {
@@ -2885,12 +3497,33 @@ async function syncFromCloud(seedIfEmpty = false) {
 }
 
 async function persistDirectoryState(undoSnapshotToUse = null, actionLabel = 'עודכנו הגדרות המערכת') {
+  // Automatically record a Time Machine snapshot of the state BEFORE this change (whenever gardens changed)
+  if (undoSnapshotToUse && Array.isArray(undoSnapshotToUse.gardensList) && undoSnapshotToUse.gardensList.length > 0) {
+    const prevSig = computeGardensSignature(undoSnapshotToUse.gardensList);
+    const nextSig = computeGardensSignature(gardensList);
+    if (prevSig !== nextSig) {
+      const droppedMany = (undoSnapshotToUse.gardensList.length - gardensList.length) >= 3;
+      recordGardensHistorySnapshot(
+        droppedMany ? `🛡️ לפני ${actionLabel}` : `לפני: ${actionLabel}`,
+        {
+          gardens: undoSnapshotToUse.gardensList,
+          regions: undoSnapshotToUse.regionsList,
+          managers: undoSnapshotToUse.areaManagersList,
+          staff: undoSnapshotToUse.staffList,
+          pinned: droppedMany,
+          force: droppedMany
+        }
+      );
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const payload = [
     { key: 'regions', value: regionsList, updated_at: nowIso },
     { key: 'area_managers', value: areaManagersList, updated_at: nowIso },
     { key: 'gardens', value: gardensList, updated_at: nowIso },
-    { key: 'staff', value: staffList, updated_at: nowIso }
+    { key: 'staff', value: staffList, updated_at: nowIso },
+    { key: 'gardens_history', value: gardensHistory, updated_at: nowIso }
   ];
 
   invalidatePerfCaches();
@@ -2941,6 +3574,7 @@ function syncDirectoryControls() {
   updateDailyRouteBadges();
   updateArchiveMenuUi();
   updateMyInstitutionsBadges();
+  updateRestoreBackupButtonUi();
   const menuHomeSel = document.getElementById('menuHomeRegionSelect');
   if (menuHomeSel) {
     menuHomeSel.innerHTML = `<option value="">🌍 כל הארץ (ללא אזור בית קבוע)</option>` +
@@ -7984,6 +8618,7 @@ function closeTopmostSubModalIfOpen() {
     { id: 'shoppingModal', close: () => { if (typeof closeShoppingModal === 'function') closeShoppingModal(); } },
     { id: 'whatsappHubModal', close: () => { if (typeof closeWhatsAppHubModal === 'function') closeWhatsAppHubModal(); } },
     { id: 'reportScannerModal', close: () => { if (typeof closeReportScannerModal === 'function') closeReportScannerModal(); } },
+    { id: 'backupRestoreModal', close: () => { if (typeof closeBackupRestoreModal === 'function') closeBackupRestoreModal(); } },
     { id: 'sqlModal', close: () => { if (typeof closeSqlModal === 'function') closeSqlModal(); } },
     { id: 'installHelpModal', close: () => { if (typeof closeInstallHelpModal === 'function') closeInstallHelpModal(); } },
     { id: 'appMenuModal', close: () => { if (typeof closeAppMenuModal === 'function') closeAppMenuModal(); } }
