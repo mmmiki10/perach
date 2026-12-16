@@ -1,4 +1,4 @@
-// Perach App Core v31
+// Perach App Core v32
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -11,6 +11,7 @@ const STORAGE_KEY_MANAGERS = 'perach_shomron_managers_v4';
 const STORAGE_KEY_OUTBOX = 'perach_shomron_outbox_v4';
 const STORAGE_KEY_TICKET_META = 'perach_shomron_ticket_meta_v1';
 const STORAGE_KEY_HOME_REGION = 'perach_shomron_home_region_v1';
+const STORAGE_KEY_MY_MANAGER_ID = 'perach_shomron_my_manager_id_v1';
 const STORAGE_KEY_MY_INSTITUTIONS = 'perach_shomron_my_institutions_v1';
 const STORAGE_KEY_DAILY_ROUTE = 'perach_shomron_daily_route_v1';
 const STORAGE_KEY_MATERIALS_DICT = 'perach_shomron_materials_dict_v1';
@@ -42,7 +43,7 @@ let changePinTarget = 'teacher';
 
 const DEFAULT_REGIONS = ['השומרון', 'אלעד', 'מרכז', 'שרון', 'ירושלים והסביבה', 'צפון', 'דרום'];
 const DEFAULT_MANAGERS = [
-  { id: 'am-1', name: 'מיכאל', region: 'השומרון' }
+  { id: 'am-1', name: 'מיכאל', region: 'השומרון', phone: '', staff: ['מני'] }
 ];
 const DEFAULT_STAFF = ['מיכאל', 'מני'];
 
@@ -100,6 +101,7 @@ let offlineOutbox = [];
 let ticketMetaMap = {};
 let homeRegion = '';
 let homeRegionOnly = true;
+let myManagerId = '';
 let myInstitutions = { gardenIds: [], onlyMine: true };
 let dailyRoute = { date: '', gardenIds: [], checkedKeys: [], manualItems: [] };
 let activeDailyRouteTab = 'route';
@@ -1229,13 +1231,98 @@ function normalizeGarden(item, idx = 0) {
 
 function normalizeManager(item, idx = 0) {
   if (typeof item === 'string') {
-    return { id: 'am-' + idx, name: item.trim(), region: regionsList[0] || 'השומרון' };
+    return { id: 'am-' + idx, name: item.trim(), region: regionsList[0] || 'השומרון', phone: '', staff: [] };
   }
+  const rawStaff = Array.isArray(item.staff) ? item.staff : [];
+  const uniqueStaff = Array.from(new Set(rawStaff.map(s => String(s || '').trim()).filter(Boolean)));
   return {
     id: item.id || makeId('am'),
     name: String(item.name || '').trim(),
-    region: String(item.region || 'ALL').trim()
+    region: String(item.region || 'ALL').trim(),
+    phone: String(item.phone || '').trim(),
+    staff: uniqueStaff
   };
+}
+
+function getManagersForRegion(regionName) {
+  const reg = String(regionName || '').trim();
+  if (reg && reg !== 'ALL') {
+    const exact = areaManagersList.filter(m => m.region === reg);
+    if (exact.length) return exact;
+  }
+  return areaManagersList.filter(m => m.region === 'ALL');
+}
+
+function getManagersForStaffMember(staffName) {
+  const clean = String(staffName || '').trim();
+  if (!clean) return [];
+  return areaManagersList.filter(m => Array.isArray(m.staff) && m.staff.includes(clean));
+}
+
+function getStaffForRegion(regionName) {
+  const mgrs = getManagersForRegion(regionName);
+  const set = new Set();
+  mgrs.forEach(m => {
+    (m.staff || []).forEach(s => { if (s) set.add(s); });
+  });
+  return Array.from(set);
+}
+
+function getAllAssignablePersonnel() {
+  const set = new Set();
+  staffList.forEach(s => { if (s && s !== 'לא משויך') set.add(s); });
+  areaManagersList.forEach(m => {
+    if (m && m.name) set.add(m.name);
+    (m.staff || []).forEach(s => { if (s && s !== 'לא משויך') set.add(s); });
+  });
+  return Array.from(set);
+}
+
+function buildAssigneeSelectOptionsHtml(regionVal = '', preferredVal = '') {
+  const reg = String(regionVal || '').trim();
+  const isSpecificReg = Boolean(reg && reg !== 'ALL');
+  const allNames = getAllAssignablePersonnel();
+  if (preferredVal && preferredVal !== 'לא משויך' && !allNames.includes(preferredVal)) {
+    allNames.unshift(preferredVal);
+  }
+
+  const regionalMgrs = isSpecificReg ? areaManagersList.filter(m => m.region === reg) : [];
+  const regionalTeamSet = new Set();
+  regionalMgrs.forEach(m => {
+    if (m.name) regionalTeamSet.add(m.name);
+    (m.staff || []).forEach(s => { if (s) regionalTeamSet.add(s); });
+  });
+
+  const formatLabel = (name) => {
+    const asMgr = areaManagersList.find(m => m.name === name);
+    const mgrsOfStaff = getManagersForStaffMember(name);
+    if (asMgr) {
+      return `👔 ${name} (מנהל ${asMgr.region === 'ALL' ? 'ארצי' : asMgr.region})`;
+    }
+    if (mgrsOfStaff.length) {
+      return `👷 ${name} (צוות ${mgrsOfStaff.map(m => m.name).join(', ')})`;
+    }
+    return name;
+  };
+
+  if (isSpecificReg && regionalTeamSet.size > 0) {
+    const regionalArr = Array.from(regionalTeamSet);
+    const othersArr = allNames.filter(n => !regionalTeamSet.has(n));
+    const mgrLabel = regionalMgrs.map(m => m.name).join(', ');
+    let html = `<optgroup label="צוות אזור ${escapeAttr(reg)} (${escapeAttr(mgrLabel)})">` +
+      regionalArr.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(formatLabel(name))}</option>`).join('') +
+      `</optgroup>`;
+    if (othersArr.length) {
+      html += `<optgroup label="אנשי צוות נוספים">` +
+        othersArr.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(formatLabel(name))}</option>`).join('') +
+        `</optgroup>`;
+    }
+    html += `<option value="לא משויך">ללא שיוך כרגע</option>`;
+    return html;
+  }
+
+  return allNames.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(formatLabel(name))}</option>`).join('') +
+    `<option value="לא משויך">ללא שיוך כרגע</option>`;
 }
 
 function gardenDisplayTitle(g) {
@@ -2131,6 +2218,8 @@ function loadLocalCache() {
   } catch (e) {}
 
   loadHomeRegionState();
+  loadMyManagerState();
+  migrateLegacyTeamLeadPhoneToManagers();
   loadMyInstitutionsState();
   loadDailyRouteState();
   loadMaterialsDictionaryState();
@@ -2167,7 +2256,7 @@ function saveLocalCache() {
 }
 
 
-// ==================== URGENT TICKET ALERT FOR TEAM LEAD ====================
+// ==================== REGIONAL URGENT TICKET ALERTS (PER AREA MANAGER) ====================
 const STORAGE_KEY_TEAM_LEAD_ALERT = 'perach_shomron_team_lead_alert_v1';
 const SEEN_URGENT_TICKETS_KEY = 'perach_shomron_seen_urgent_v1';
 let teamLeadAlertConfig = { name: 'מיכאל', phone: '' };
@@ -2191,26 +2280,116 @@ function loadTeamLeadAlertConfig() {
       if (Array.isArray(arr)) notifiedUrgentIds = new Set(arr);
     }
   } catch (e) {}
-  syncTeamLeadAlertInputs();
 }
 
-function syncTeamLeadAlertInputs() {
-  const nameInp = document.getElementById('teamLeadNameInput');
-  const phoneInp = document.getElementById('teamLeadPhoneInput');
-  if (nameInp && document.activeElement !== nameInp) nameInp.value = teamLeadAlertConfig.name || '';
-  if (phoneInp && document.activeElement !== phoneInp) phoneInp.value = teamLeadAlertConfig.phone || '';
+function migrateLegacyTeamLeadPhoneToManagers() {
+  if (!teamLeadAlertConfig || !teamLeadAlertConfig.phone || !Array.isArray(areaManagersList)) return;
+  const targetName = String(teamLeadAlertConfig.name || '').trim();
+  if (!targetName) return;
+  const match = areaManagersList.find(m => m.name === targetName && !m.phone);
+  if (match) {
+    match.phone = teamLeadAlertConfig.phone;
+  }
 }
 
-function saveTeamLeadAlertConfig() {
-  const nameInp = document.getElementById('teamLeadNameInput');
-  const phoneInp = document.getElementById('teamLeadPhoneInput');
-  teamLeadAlertConfig = {
-    name: (nameInp ? nameInp.value : teamLeadAlertConfig.name).trim() || 'ראש צוות',
-    phone: (phoneInp ? phoneInp.value : teamLeadAlertConfig.phone).trim()
-  };
+function loadMyManagerState() {
   try {
-    localStorage.setItem(STORAGE_KEY_TEAM_LEAD_ALERT, JSON.stringify(teamLeadAlertConfig));
+    const raw = localStorage.getItem(STORAGE_KEY_MY_MANAGER_ID);
+    if (raw) myManagerId = String(raw).trim();
   } catch (e) {}
+}
+
+function saveMyManagerState() {
+  try {
+    if (myManagerId) localStorage.setItem(STORAGE_KEY_MY_MANAGER_ID, myManagerId);
+    else localStorage.removeItem(STORAGE_KEY_MY_MANAGER_ID);
+  } catch (e) {}
+}
+
+function setMyManagerId(mgrId) {
+  myManagerId = String(mgrId || '').trim();
+  saveMyManagerState();
+
+  if (myManagerId && myManagerId !== 'ALL') {
+    const mgr = areaManagersList.find(m => m.id === myManagerId);
+    if (mgr) {
+      selectedManagerView = mgr.id;
+      if (mgr.region && mgr.region !== 'ALL') {
+        homeRegion = mgr.region;
+        homeRegionOnly = true;
+        collapsedRegions[mgr.region] = false;
+        saveHomeRegionState();
+      }
+    }
+  }
+
+  syncDirectoryControls();
+  renderAll();
+}
+
+function getDeviceAlertScope() {
+  if (myManagerId === 'ALL') {
+    return { mode: 'all', region: 'ALL', manager: null, label: 'כל הארץ (כל האזורים)' };
+  }
+  if (myManagerId) {
+    const mgr = areaManagersList.find(m => m.id === myManagerId);
+    if (mgr) {
+      const reg = mgr.region || 'ALL';
+      return {
+        mode: 'manager',
+        region: reg,
+        manager: mgr,
+        label: reg === 'ALL'
+          ? `${mgr.name} — ארצי (כל האזורים)`
+          : `${mgr.name} — אזור ${reg} בלבד`
+      };
+    }
+  }
+  if (homeRegion) {
+    return {
+      mode: 'home_region',
+      region: homeRegion,
+      manager: getManagersForRegion(homeRegion)[0] || null,
+      label: `אזור הבית: ${homeRegion} בלבד`
+    };
+  }
+  return { mode: 'all', region: 'ALL', manager: null, label: 'כל הארץ (בחר מנהל או אזור בית כדי לסנן)' };
+}
+
+function shouldCurrentDeviceReceiveUrgentAlert(ticketRegion) {
+  if (editMode === 'teacher') return false;
+  const scope = getDeviceAlertScope();
+  if (scope.region === 'ALL') return true;
+  return Boolean(ticketRegion && scope.region === ticketRegion);
+}
+
+function syncMyDeviceManagerSelectors() {
+  const optsHtml =
+    `<option value="">🏠 אוטומטי לפי אזור הבית שלי${homeRegion ? ' (' + escapeHtml(homeRegion) + ')' : ''}</option>` +
+    areaManagersList.map(m => {
+      const regTxt = m.region === 'ALL' ? 'ארצי - כל האזורים' : `אזור ${m.region}`;
+      return `<option value="${escapeAttr(m.id)}">👔 ${escapeHtml(m.name)} (${escapeHtml(regTxt)})</option>`;
+    }).join('') +
+    `<option value="ALL">🌍 כל הארץ (קבל התראות מכל האזורים)</option>`;
+
+  const validVal = (myManagerId === 'ALL' || areaManagersList.some(m => m.id === myManagerId))
+    ? myManagerId
+    : '';
+
+  ['myDeviceManagerSelect', 'menuMyManagerSelect'].forEach(selId => {
+    const el = document.getElementById(selId);
+    if (!el) return;
+    el.innerHTML = optsHtml;
+    el.value = validVal;
+  });
+
+  const hintEl = document.getElementById('myDeviceAlertHint');
+  if (hintEl) {
+    const scope = getDeviceAlertScope();
+    hintEl.textContent = scope.region === 'ALL'
+      ? `📢 מצב נוכחי במכשיר זה: מקבל התראות על ${scope.label}.`
+      : `✅ מצב נוכחי במכשיר זה: מקבל התראות רק על ${scope.label} (לא יקבל התראות מאזורים אחרים).`;
+  }
 }
 
 function markUrgentTicketNotified(ticketId) {
@@ -2254,7 +2433,8 @@ async function enableBrowserUrgentNotifications() {
   }
   const perm = await Notification.requestPermission();
   if (perm === 'granted') {
-    alert('✅ התראות קריאות דחופות לראש צוות הופעלו במכשיר!');
+    const scope = getDeviceAlertScope();
+    alert(`✅ התראות קריאות דחופות הופעלו במכשיר!\nתקבל התראות עבור: ${scope.label}`);
   } else {
     alert('ההתראה נחסמה בדפדפן. ניתן לאפשר אותה בהגדרות הדפדפן או להשתמש בכפתור הוואטסאפ.');
   }
@@ -2310,14 +2490,15 @@ function copyAppLinkFromMenu() {
   }
 }
 
-function buildUrgentTeamLeadMessage(ticketObj) {
+function buildUrgentTeamLeadMessage(ticketObj, targetManager = null) {
   const ctx = resolveTicketContext(ticketObj);
-  const leadName = teamLeadAlertConfig.name || 'ראש צוות';
+  const regMgr = targetManager || getManagersForRegion(ctx.region)[0] || null;
+  const leadName = (regMgr && regMgr.name) ? regMgr.name : `מנהל אזור ${ctx.region}`;
   const nav = buildNavigationInfo(ctx.garden, ticketObj.kindergarten, ctx.town);
   const instWithAddr = gardenNameWithAddressText(ctx.garden, ticketObj.kindergarten, ctx.town);
   const lines = [
-    `🚨 *התראת קריאה דחופה ל${leadName} • עמותת פרח*`,
-    `🏫 *מוסד:* ${instWithAddr} (${ctx.region})`,
+    `🚨 *התראת קריאה דחופה ל${leadName} (${ctx.region}) • עמותת פרח*`,
+    `🏫 *מוסד:* ${instWithAddr}`,
     `🔧 *תקלה:* ${ticketObj.title}`,
     `👷 *משויך:* ${ticketObj.assigned_to || 'לא משויך'}`
   ];
@@ -2328,15 +2509,28 @@ function buildUrgentTeamLeadMessage(ticketObj) {
   return lines.join('\n');
 }
 
-function openUrgentWhatsAppForTicket(ticketId) {
+function openUrgentWhatsAppForTicket(ticketId, managerId = '') {
   const t = tickets.find(x => x.id === ticketId);
   if (!t) return;
-  const msg = buildUrgentTeamLeadMessage(t);
-  const waPhone = normalizeIsraeliPhoneForWa(teamLeadAlertConfig.phone);
-  const url = waPhone
-    ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
-    : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-  window.open(url, '_blank');
+  const ctx = resolveTicketContext(t);
+  let targetMgr = managerId ? areaManagersList.find(m => m.id === managerId) : null;
+  if (!targetMgr) {
+    const regMgrs = getManagersForRegion(ctx.region);
+    targetMgr = regMgrs.find(m => m.phone) || regMgrs[0] || null;
+  }
+  const msg = buildUrgentTeamLeadMessage(t, targetMgr);
+  const rawPhone = (targetMgr && targetMgr.phone)
+    ? targetMgr.phone
+    : ((targetMgr && targetMgr.name === teamLeadAlertConfig.name) ? teamLeadAlertConfig.phone : '');
+  const waPhone = normalizeIsraeliPhoneForWa(rawPhone);
+  if (typeof openWhatsAppUrlSafe === 'function') {
+    openWhatsAppUrlSafe(msg, waPhone);
+  } else {
+    const url = waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank');
+  }
 }
 
 function dismissUrgentLeadAlert() {
@@ -2347,34 +2541,65 @@ function dismissUrgentLeadAlert() {
 function dispatchUrgentTicketAlert(ticketObj, options = {}) {
   if (!ticketObj || ticketObj.priority !== 'דחופה' || ticketObj.status === 'טופלה') return;
   const force = Boolean(options.force);
+  const fromCloudSync = Boolean(options.fromCloudSync);
   if (!force && notifiedUrgentIds.has(ticketObj.id)) return;
-  markUrgentTicketNotified(ticketObj.id);
 
   const ctx = resolveTicketContext(ticketObj);
-  const leadName = teamLeadAlertConfig.name || 'ראש צוות';
+  const isRelevantForThisDevice = force || shouldCurrentDeviceReceiveUrgentAlert(ctx.region);
+
+  // When arriving from background cloud sync: ONLY notify managers whose device matches this region!
+  if (fromCloudSync && !isRelevantForThisDevice) {
+    markUrgentTicketNotified(ticketObj.id);
+    return;
+  }
+
+  markUrgentTicketNotified(ticketObj.id);
+
+  const regionalManagers = getManagersForRegion(ctx.region);
+  const mgrNamesLabel = regionalManagers.length
+    ? regionalManagers.map(m => m.name).join(' / ')
+    : `מנהל אזור ${ctx.region}`;
+
   const banner = document.getElementById('urgentLeadAlertBanner');
   const titleEl = document.getElementById('urgentLeadAlertTitle');
   const descEl = document.getElementById('urgentLeadAlertDesc');
-  const waBtn = document.getElementById('urgentLeadWhatsAppBtn');
+  const btnsWrap = document.getElementById('urgentLeadWhatsAppButtons');
 
   const instWithAddr = gardenNameWithAddressText(ctx.garden, ticketObj.kindergarten, ctx.town);
-  if (titleEl) titleEl.textContent = `🚨 קריאה דחופה נכנסה — נשלחה התראה ל${leadName}!`;
-  if (descEl) descEl.textContent = `🏫 ${instWithAddr} (${ctx.region}) • ${ticketObj.title}`;
-  if (waBtn) {
-    waBtn.onclick = () => openUrgentWhatsAppForTicket(ticketObj.id);
+  if (titleEl) {
+    titleEl.textContent = `🚨 קריאה דחופה באזור ${ctx.region} — ${mgrNamesLabel}`;
+  }
+  if (descEl) {
+    descEl.textContent = `🏫 ${instWithAddr} • ${ticketObj.title}`;
+  }
+  if (btnsWrap) {
+    if (regionalManagers.length > 0) {
+      btnsWrap.innerHTML = regionalManagers.map(m => `
+        <button type="button" onclick="openUrgentWhatsAppForTicket('${escapeAttr(ticketObj.id)}', '${escapeAttr(m.id)}')" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
+          💬 וואטסאפ ל${escapeHtml(m.name)}
+        </button>
+      `).join('');
+    } else {
+      btnsWrap.innerHTML = `
+        <button type="button" onclick="openUrgentWhatsAppForTicket('${escapeAttr(ticketObj.id)}')" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
+          💬 שלח בוואטסאפ
+        </button>
+      `;
+    }
   }
   if (banner) banner.classList.remove('hidden');
 
-  playUrgentChime();
-
-  try {
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(`🚨 קריאה דחופה ל${leadName}`, {
-        body: `${instWithAddr} — ${ticketObj.title}`,
-        tag: `urgent-ticket-${ticketObj.id}`
-      });
-    }
-  } catch (e) {}
+  if (isRelevantForThisDevice) {
+    playUrgentChime();
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(`🚨 קריאה דחופה • אזור ${ctx.region} (${mgrNamesLabel})`, {
+          body: `${instWithAddr} — ${ticketObj.title}`,
+          tag: `urgent-ticket-${ticketObj.id}`
+        });
+      }
+    } catch (e) {}
+  }
 
   if (options.autoOpenWhatsApp) {
     setTimeout(() => openUrgentWhatsAppForTicket(ticketObj.id), 250);
@@ -2387,7 +2612,7 @@ function computeLightStateFingerprint() {
   ).join('~');
   const gSig = gardensList.map(g => `${g.id}|${g.name}|${g.town}|${g.region}|${g.address || ''}|${g.lat ?? ''}|${g.lng ?? ''}|${g.contact_name || ''}|${g.contact_phone || ''}|${g.gate_code || ''}|${g.building_notes || ''}`).join('~');
   const rSig = regionsList.join('|');
-  const mSig = areaManagersList.map(m => `${m.id}|${m.name}|${m.region}`).join('~');
+  const mSig = areaManagersList.map(m => `${m.id}|${m.name}|${m.region}|${m.phone || ''}|${(m.staff || []).join(',')}`).join('~');
   const sSig = staffList.join('|');
   const tmSig = Object.keys(ticketMetaMap).map(k => {
     const m = ticketMetaMap[k] || {};
@@ -2519,7 +2744,7 @@ async function syncFromCloud(seedIfEmpty = false) {
       if (hasCompletedInitialCloudSync) {
         fetchedTickets.forEach(t => {
           if (!prevIds.has(t.id) && t.priority === 'דחופה' && t.status !== 'טופלה') {
-            dispatchUrgentTicketAlert(t);
+            dispatchUrgentTicketAlert(t, { fromCloudSync: true });
           }
         });
       }
@@ -2558,6 +2783,7 @@ async function syncFromCloud(seedIfEmpty = false) {
 
     if (managersRow && Array.isArray(managersRow.value)) {
       areaManagersList = managersRow.value.map(normalizeManager);
+      migrateLegacyTeamLeadPhoneToManagers();
     } else if (seedIfEmpty) {
       upserts.push({ key: 'area_managers', value: areaManagersList, updated_at: new Date().toISOString() });
     }
@@ -2698,14 +2924,23 @@ function syncDirectoryControls() {
       regions.map(r => `<option value="${escapeAttr(r)}">🏠 אזור ${escapeHtml(r)}</option>`).join('');
     menuHomeSel.value = (homeRegion && regions.includes(homeRegion)) ? homeRegion : '';
   }
+  syncMyDeviceManagerSelectors();
 
+  const allPersonnel = getAllAssignablePersonnel();
   const techSel = document.getElementById('techSelector');
   const prevTech = selectedTechView;
   techSel.innerHTML = `
-    <option value="ALL">כל אנשי השטח (${staffList.join(', ')})</option>
-    ${staffList.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(name)}</option>`).join('')}
+    <option value="ALL">כל הצוות (${allPersonnel.length})</option>
+    ${allPersonnel.map(name => {
+      const mgrs = getManagersForStaffMember(name);
+      const asMgr = areaManagersList.find(m => m.name === name);
+      const tag = asMgr
+        ? ` (מנהל ${asMgr.region === 'ALL' ? 'ארצי' : asMgr.region})`
+        : (mgrs.length ? ` (צוות ${mgrs.map(m => m.name).join(', ')})` : '');
+      return `<option value="${escapeAttr(name)}">${escapeHtml(name)}${escapeHtml(tag)}</option>`;
+    }).join('')}
   `;
-  if (prevTech === 'ALL' || staffList.includes(prevTech)) {
+  if (prevTech === 'ALL' || allPersonnel.includes(prevTech)) {
     techSel.value = prevTech;
   } else {
     techSel.value = 'ALL';
@@ -2720,7 +2955,11 @@ function syncDirectoryControls() {
 
   const mgrSel = document.getElementById('leadManagerSelector');
   mgrSel.innerHTML = `<option value="ALL">כל מנהלי האזור (${areaManagersList.length})</option>` +
-    areaManagersList.map(m => `<option value="${escapeAttr(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.region === 'ALL' ? 'ארצי' : m.region)})</option>`).join('');
+    areaManagersList.map(m => {
+      const teamCnt = (m.staff || []).length;
+      const teamTxt = teamCnt > 0 ? ` • ${teamCnt} בשטח` : '';
+      return `<option value="${escapeAttr(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.region === 'ALL' ? 'ארצי' : m.region)}${teamTxt})</option>`;
+    }).join('');
   if (selectedManagerView === 'ALL' || areaManagersList.some(m => m.id === selectedManagerView)) {
     mgrSel.value = selectedManagerView;
   } else {
@@ -2746,14 +2985,12 @@ function syncDirectoryControls() {
 
   const ntAssigned = document.getElementById('ntAssigned');
   const prevAssigned = ntAssigned.value;
-  ntAssigned.innerHTML = `
-    ${staffList.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(name)}</option>`).join('')}
-    <option value="לא משויך">ללא שיוך כרגע</option>
-  `;
-  if (prevAssigned && (staffList.includes(prevAssigned) || prevAssigned === 'לא משויך')) {
+  const ntRegVal = document.getElementById('ntRegion')?.value || 'ALL';
+  ntAssigned.innerHTML = buildAssigneeSelectOptionsHtml(ntRegVal, prevAssigned);
+  if (prevAssigned && Array.from(ntAssigned.options).some(o => o.value === prevAssigned)) {
     ntAssigned.value = prevAssigned;
-  } else if (staffList.length) {
-    ntAssigned.value = staffList[0];
+  } else if (allPersonnel.length) {
+    ntAssigned.value = allPersonnel[0];
   }
 
   const tchRegSel = document.getElementById('teacherRegionFilter');
@@ -3045,9 +3282,10 @@ function syncNewTicketRegionalAssignee() {
   const regSel = document.getElementById('ntRegion');
   const assignedSel = document.getElementById('ntAssigned');
   if (!regSel || !assignedSel) return;
-  if (!regSel.value || regSel.value === 'ALL') return;
-  const defaultAssignee = getRegionalAssignee(regSel.value);
-  if (staffList.includes(defaultAssignee)) {
+  const regVal = regSel.value || 'ALL';
+  const defaultAssignee = (regVal && regVal !== 'ALL') ? getRegionalAssignee(regVal) : (assignedSel.value || '');
+  assignedSel.innerHTML = buildAssigneeSelectOptionsHtml(regVal, defaultAssignee);
+  if (defaultAssignee && Array.from(assignedSel.options).some(o => o.value === defaultAssignee)) {
     assignedSel.value = defaultAssignee;
   }
 }
@@ -5312,10 +5550,22 @@ function renderDirectoryLists() {
     newMgrReg.innerHTML = regionOpts + `<option value="ALL">ארצי (כל האזורים)</option>`;
   }
 
+  syncMyDeviceManagerSelectors();
+
+  const newStaffMgrSel = document.getElementById('newStaffManagerSelect');
+  if (newStaffMgrSel) {
+    const prevVal = newStaffMgrSel.value;
+    newStaffMgrSel.innerHTML = `<option value="">👔 שייך למנהל אזור (אופציונלי)...</option>` +
+      areaManagersList.map(m => `<option value="${escapeAttr(m.id)}">👔 ${escapeHtml(m.name)} (${escapeHtml(m.region === 'ALL' ? 'ארצי' : m.region)})</option>`).join('');
+    if (prevVal && areaManagersList.some(m => m.id === prevVal)) newStaffMgrSel.value = prevVal;
+  }
+
   const regBox = document.getElementById('regionsManageList');
   regBox.innerHTML = regions.map((r, idx) => {
     const gCount = gardensList.filter(g => g.region === r).length;
-    const mgrNames = areaManagersList.filter(m => m.region === r || m.region === 'ALL').map(m => m.name).join(', ') || 'ללא מנהל משויך';
+    const regMgrs = areaManagersList.filter(m => m.region === r || m.region === 'ALL');
+    const mgrNames = regMgrs.map(m => m.name).join(', ') || 'ללא מנהל משויך';
+    const regStaff = getStaffForRegion(r);
     return `
       <div class="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
         <div class="flex items-center gap-1.5">
@@ -5323,9 +5573,9 @@ function renderDirectoryLists() {
           <button type="button" onclick="renameRegionItem(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
           ${regions.length > 1 ? `<button type="button" onclick="removeRegionItem(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>` : ''}
         </div>
-        <div class="text-[11px] text-slate-500 flex justify-between px-1">
-          <span>🏫 ${gCount} גנים</span>
-          <span>👔 מנהל: ${escapeHtml(mgrNames)}</span>
+        <div class="text-[11px] text-slate-500 flex flex-wrap justify-between gap-1 px-1">
+          <span>🏫 ${gCount} מוסדות</span>
+          <span>👔 ${escapeHtml(mgrNames)}${regStaff.length ? ` • 👷 ${escapeHtml(regStaff.join(', '))}` : ''}</span>
         </div>
       </div>
     `;
@@ -5335,27 +5585,75 @@ function renderDirectoryLists() {
   if (!areaManagersList.length) {
     mgrBox.innerHTML = '<div class="text-xs text-slate-500 text-center py-2">לא הוגדרו מנהלי אזור עדיין</div>';
   } else {
-    mgrBox.innerHTML = areaManagersList.map((m, idx) => `
-      <div class="flex flex-wrap items-center gap-1.5 bg-white p-2 rounded-xl border border-slate-200">
-        <input id="mgrNameEdit-${idx}" value="${escapeAttr(m.name)}" class="flex-1 min-w-[110px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
-        <select id="mgrRegEdit-${idx}" class="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-800">
-          ${regions.map(r => `<option value="${escapeAttr(r)}" ${m.region === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
-          <option value="ALL" ${m.region === 'ALL' ? 'selected' : ''}>ארצי (כל האזורים)</option>
-        </select>
-        <button type="button" onclick="updateAreaManager(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
-        <button type="button" onclick="removeAreaManager(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>
-      </div>
-    `).join('');
+    mgrBox.innerHTML = areaManagersList.map((m, idx) => {
+      const assignedStaff = Array.isArray(m.staff) ? m.staff : [];
+      const isThisDeviceMgr = myManagerId === m.id;
+      const staffChipsHtml = staffList.length
+        ? staffList.map(stName => {
+            const isAssigned = assignedStaff.includes(stName);
+            const otherMgrs = areaManagersList
+              .filter(om => om.id !== m.id && Array.isArray(om.staff) && om.staff.includes(stName))
+              .map(om => om.name);
+            const otherHint = (!isAssigned && otherMgrs.length) ? ` (${otherMgrs[0]})` : '';
+            return `
+              <button type="button" onclick="toggleStaffForManager(${idx}, '${escapeAttr(stName)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${isAssigned ? 'bg-teal-700 text-white border-teal-700 shadow-2xs' : 'bg-slate-50 hover:bg-teal-50 text-slate-700 border-slate-200'}">
+                ${isAssigned ? '✓ ' : '+ '}${escapeHtml(stName)}${escapeHtml(otherHint)}
+              </button>
+            `;
+          }).join('')
+        : '<span class="text-[11px] text-slate-400">הוסף אנשי שטח בלשונית "👷 אנשי שטח" כדי לשייך</span>';
+
+      return `
+        <div class="bg-white p-3 rounded-xl border-2 ${isThisDeviceMgr ? 'border-rose-400 shadow-xs' : 'border-slate-200'} space-y-2.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <input id="mgrNameEdit-${idx}" value="${escapeAttr(m.name)}" placeholder="שם מנהל..." class="flex-1 min-w-[110px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-900" />
+            <select id="mgrRegEdit-${idx}" class="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-800">
+              ${regions.map(r => `<option value="${escapeAttr(r)}" ${m.region === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+              <option value="ALL" ${m.region === 'ALL' ? 'selected' : ''}>ארצי (כל האזורים)</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input id="mgrPhoneEdit-${idx}" type="tel" dir="ltr" value="${escapeAttr(m.phone || '')}" placeholder="📱 נייד לוואטסאפ (למשל: 0501234567)" class="flex-1 bg-sky-50/60 border border-sky-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 text-right outline-none focus:border-teal-600" />
+            <button type="button" onclick="updateAreaManager(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg shadow-2xs">שמור</button>
+            <button type="button" onclick="removeAreaManager(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold px-2.5 py-1.5 rounded-lg">✕</button>
+          </div>
+          <div class="pt-2 border-t border-slate-100 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-extrabold text-slate-700">👷 אנשי שטח משויכים ל${escapeHtml(m.name)} (${assignedStaff.length}):</span>
+              ${isThisDeviceMgr
+                ? '<span class="text-[10px] font-extrabold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full">🔔 המנהל במכשיר זה</span>'
+                : `<button type="button" onclick="setMyManagerId('${escapeAttr(m.id)}')" class="text-[10px] font-bold text-teal-800 hover:underline">קבע כמנהל במכשיר זה</button>`
+              }
+            </div>
+            <div class="flex flex-wrap gap-1.5">${staffChipsHtml}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
   const staffBox = document.getElementById('staffManageList');
-  staffBox.innerHTML = staffList.map((name, idx) => `
-    <div class="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200">
-      <input id="staffEditInput-${idx}" value="${escapeAttr(name)}" class="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
-      <button type="button" onclick="renameStaffMember(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
-      ${staffList.length > 1 ? `<button type="button" onclick="removeStaffMember(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>` : ''}
-    </div>
-  `).join('');
+  staffBox.innerHTML = staffList.map((name, idx) => {
+    const assignedMgrs = getManagersForStaffMember(name);
+    const primaryMgrId = assignedMgrs.length === 1 ? assignedMgrs[0].id : (assignedMgrs.length > 1 ? '__MULTI__' : '');
+    return `
+      <div class="bg-white p-2.5 rounded-xl border border-slate-200 space-y-2">
+        <div class="flex items-center gap-1.5">
+          <input id="staffEditInput-${idx}" value="${escapeAttr(name)}" class="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-slate-900" />
+          <button type="button" onclick="renameStaffMember(${idx})" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">שמור</button>
+          ${staffList.length > 1 ? `<button type="button" onclick="removeStaffMember(${idx})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold px-2 py-1.5 rounded-lg">✕</button>` : ''}
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] font-bold text-slate-500 shrink-0">👔 מנהל אזור:</span>
+          <select onchange="assignStaffToManagerByName('${escapeAttr(name)}', this.value)" class="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 outline-none">
+            <option value="" ${primaryMgrId === '' ? 'selected' : ''}>ללא שיוך למנהל אזור</option>
+            ${primaryMgrId === '__MULTI__' ? `<option value="__MULTI__" selected>משויך ל-${assignedMgrs.length} מנהלים (${escapeHtml(assignedMgrs.map(x => x.name).join(', '))})</option>` : ''}
+            ${areaManagersList.map(m => `<option value="${escapeAttr(m.id)}" ${primaryMgrId === m.id ? 'selected' : ''}>${escapeHtml(m.name)} (${escapeHtml(m.region === 'ALL' ? 'ארצי' : m.region)})</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    `;
+  }).join('');
 
   document.getElementById('gardensCountBadge').textContent = gardensList.length;
   const searchQ = (document.getElementById('dirGardenSearch')?.value || '').trim();
@@ -5443,14 +5741,18 @@ async function addAreaManager() {
   const snap = cloneStateSnapshot('נוסף מנהל אזור');
   const nameInp = document.getElementById('newManagerNameInput');
   const regSel = document.getElementById('newManagerRegionSelect');
+  const phoneInp = document.getElementById('newManagerPhoneInput');
   const name = nameInp.value.trim();
   if (!name) return;
   areaManagersList.push({
     id: makeId('am'),
     name,
-    region: regSel.value || regionsList[0] || 'השומרון'
+    region: regSel.value || regionsList[0] || 'השומרון',
+    phone: (phoneInp ? phoneInp.value : '').trim(),
+    staff: []
   });
   nameInp.value = '';
+  if (phoneInp) phoneInp.value = '';
   renderDirectoryLists();
   await persistDirectoryState(snap, `נוסף מנהל אזור: ${name}`);
 }
@@ -5461,15 +5763,64 @@ async function updateAreaManager(idx) {
   const snap = cloneStateSnapshot('עודכן מנהל אזור');
   const nameInp = document.getElementById('mgrNameEdit-' + idx);
   const regSel = document.getElementById('mgrRegEdit-' + idx);
+  const phoneInp = document.getElementById('mgrPhoneEdit-' + idx);
   const name = nameInp.value.trim();
   if (!name) return;
+  const oldMgr = areaManagersList[idx];
   areaManagersList[idx] = {
-    ...areaManagersList[idx],
+    ...oldMgr,
     name,
-    region: regSel.value
+    region: regSel.value,
+    phone: phoneInp ? phoneInp.value.trim() : (oldMgr.phone || ''),
+    staff: Array.isArray(oldMgr.staff) ? oldMgr.staff : []
   };
   renderDirectoryLists();
   await persistDirectoryState(snap, `עודכן מנהל אזור: ${name}`);
+}
+
+async function toggleStaffForManager(mgrIdx, staffName) {
+  if (!isManagerMode()) return;
+  const mgr = areaManagersList[mgrIdx];
+  if (!mgr || !staffName) return;
+  await flushPreviousUndoIfPending();
+  const curStaff = Array.isArray(mgr.staff) ? [...mgr.staff] : [];
+  const exists = curStaff.includes(staffName);
+  const actionText = exists
+    ? `הוסר ${staffName} מהצוות של ${mgr.name}`
+    : `שויך ${staffName} למנהל האזור ${mgr.name}`;
+  const snap = cloneStateSnapshot(actionText);
+
+  const nextStaff = exists
+    ? curStaff.filter(s => s !== staffName)
+    : [...curStaff, staffName];
+
+  areaManagersList[mgrIdx] = {
+    ...mgr,
+    staff: nextStaff
+  };
+  renderDirectoryLists();
+  await persistDirectoryState(snap, actionText);
+}
+
+async function assignStaffToManagerByName(staffName, targetMgrId) {
+  if (!isManagerMode() || !staffName || targetMgrId === '__MULTI__') return;
+  await flushPreviousUndoIfPending();
+  const targetMgr = targetMgrId ? areaManagersList.find(m => m.id === targetMgrId) : null;
+  const actionText = targetMgr
+    ? `שויך ${staffName} למנהל האזור ${targetMgr.name}`
+    : `בוטל שיוך מנהל אזור ל-${staffName}`;
+  const snap = cloneStateSnapshot(actionText);
+
+  areaManagersList = areaManagersList.map(m => {
+    const cleaned = (Array.isArray(m.staff) ? m.staff : []).filter(s => s !== staffName);
+    if (targetMgr && m.id === targetMgr.id) {
+      cleaned.push(staffName);
+    }
+    return { ...m, staff: cleaned };
+  });
+
+  renderDirectoryLists();
+  await persistDirectoryState(snap, actionText);
 }
 
 async function removeAreaManager(idx) {
@@ -5479,6 +5830,10 @@ async function removeAreaManager(idx) {
   const removed = areaManagersList[idx];
   areaManagersList.splice(idx, 1);
   if (removed && selectedManagerView === removed.id) selectedManagerView = 'ALL';
+  if (removed && myManagerId === removed.id) {
+    myManagerId = '';
+    saveMyManagerState();
+  }
   renderDirectoryLists();
   await persistDirectoryState(snap, `הוסר מנהל אזור: ${removed ? removed.name : ''}`);
 }
@@ -5488,12 +5843,24 @@ async function addStaffMember() {
   await flushPreviousUndoIfPending();
   const snap = cloneStateSnapshot('נוסף איש שטח');
   const inp = document.getElementById('newStaffNameInput');
+  const mgrSel = document.getElementById('newStaffManagerSelect');
   const val = inp.value.trim();
+  const mgrId = mgrSel ? mgrSel.value : '';
   if (!val) return;
   if (!staffList.includes(val)) {
     staffList.push(val);
+    if (mgrId) {
+      const mIdx = areaManagersList.findIndex(m => m.id === mgrId);
+      if (mIdx >= 0) {
+        const cur = Array.isArray(areaManagersList[mIdx].staff) ? areaManagersList[mIdx].staff : [];
+        if (!cur.includes(val)) {
+          areaManagersList[mIdx] = { ...areaManagersList[mIdx], staff: [...cur, val] };
+        }
+      }
+    }
     renderDirectoryLists();
-    await persistDirectoryState(snap, `נוסף איש שטח: ${val}`);
+    const mgrObj = mgrId ? areaManagersList.find(m => m.id === mgrId) : null;
+    await persistDirectoryState(snap, mgrObj ? `נוסף איש שטח: ${val} (צוות ${mgrObj.name})` : `נוסף איש שטח: ${val}`);
   }
   inp.value = '';
 }
@@ -5509,6 +5876,12 @@ async function renameStaffMember(idx) {
 
   staffList[idx] = newName;
   if (selectedTechView === oldName) selectedTechView = newName;
+  areaManagersList = areaManagersList.map(m => ({
+    ...m,
+    staff: Array.isArray(m.staff)
+      ? Array.from(new Set(m.staff.map(s => s === oldName ? newName : s)))
+      : []
+  }));
   tickets = tickets.map(t => t.assigned_to === oldName ? { ...t, assigned_to: newName } : t);
   renderDirectoryLists();
   await persistDirectoryState(snap, `עודכן איש שטח: ${newName}`);
@@ -5522,6 +5895,10 @@ async function removeStaffMember(idx) {
   const removed = staffList[idx];
   staffList.splice(idx, 1);
   if (selectedTechView === removed) selectedTechView = 'ALL';
+  areaManagersList = areaManagersList.map(m => ({
+    ...m,
+    staff: Array.isArray(m.staff) ? m.staff.filter(s => s !== removed) : []
+  }));
   renderDirectoryLists();
   await persistDirectoryState(snap, `הוסר איש שטח: ${removed}`);
 }

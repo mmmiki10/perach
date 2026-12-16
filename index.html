@@ -222,10 +222,12 @@
         <strong id="urgentLeadAlertTitle" class="block font-extrabold">🚨 קריאה דחופה נכנסה לראש הצוות!</strong>
         <span id="urgentLeadAlertDesc"></span>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button type="button" id="urgentLeadWhatsAppBtn" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
-          💬 וואטסאפ לראש צוות
-        </button>
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div id="urgentLeadWhatsAppButtons" class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="urgentLeadWhatsAppBtn" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl transition">
+            💬 וואטסאפ למנהל אזור
+          </button>
+        </div>
         <button type="button" onclick="dismissUrgentLeadAlert()" class="bg-white/20 hover:bg-white/30 text-white text-xs font-extrabold px-2.5 py-1.5 rounded-xl transition">
           ✕
         </button>
@@ -1131,37 +1133,54 @@
 
       <!-- TAB 3: AREA MANAGERS -->
       <div id="dpanel-managers" class="hidden mt-4 space-y-3">
-        <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5">
-          <h4 class="text-sm font-extrabold text-slate-900">👔 מנהלי אזור</h4>
-          <p class="text-[11px] text-slate-600">הוסף מנהלי אזור ושייך כל מנהל לאזור האחריות שלו בארץ.</p>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input id="newManagerNameInput" placeholder="שם מנהל האזור..." class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
-            <select id="newManagerRegionSelect" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"></select>
-            <button type="button" onclick="addAreaManager()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl">+ הוסף מנהל אזור</button>
+        <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-3">
+          <div>
+            <h4 class="text-sm font-extrabold text-slate-900">👔 מנהלי אזור, התראות וצוותים</h4>
+            <p class="text-[11px] text-slate-600">הגדר לכל מנהל אזור את האזור שלו, מספר הנייד שלו לוואטסאפ ושייך אליו את אנשי השטח שלו.</p>
           </div>
-          <div class="bg-rose-50/80 border border-rose-200 rounded-xl p-2.5 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-extrabold text-rose-950">🚨 התראת קריאה דחופה לראש צוות</span>
+
+          <!-- Add New Area Manager -->
+          <div class="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="newManagerNameInput" placeholder="שם מנהל האזור..." class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
+              <select id="newManagerRegionSelect" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"></select>
+            </div>
+            <div class="flex gap-2">
+              <input id="newManagerPhoneInput" type="tel" dir="ltr" placeholder="נייד לוואטסאפ (למשל: 0501234567)" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-right" />
+              <button type="button" onclick="addAreaManager()" class="shrink-0 bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2 rounded-xl shadow-xs">+ הוסף מנהל</button>
+            </div>
+          </div>
+
+          <!-- Per-Device Alert Routing Box -->
+          <div class="bg-rose-50/90 border border-rose-200 rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-extrabold text-rose-950">🚨 התראות קריאה דחופה במכשיר זה (לפי אזור)</span>
               <button type="button" onclick="enableBrowserUrgentNotifications()" class="bg-white hover:bg-rose-100 text-rose-900 border border-rose-300 text-[11px] font-extrabold px-2.5 py-1 rounded-lg transition">
                 🔔 הפעל התראות מכשיר
               </button>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input id="teamLeadNameInput" oninput="saveTeamLeadAlertConfig()" placeholder="שם ראש הצוות (למשל: מיכאל)" class="bg-white border border-rose-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" />
-              <input id="teamLeadPhoneInput" oninput="saveTeamLeadAlertConfig()" placeholder="נייד ראש צוות לוואטסאפ (למשל: 0501234567)" class="bg-white border border-rose-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900" dir="ltr" />
+            <div class="space-y-1">
+              <label for="myDeviceManagerSelect" class="block text-[11px] font-bold text-rose-900">👤 מי המנהל במכשיר הזה? (יקבל התראות רק על האזור שלו):</label>
+              <select id="myDeviceManagerSelect" onchange="setMyManagerId(this.value)" class="w-full bg-white border border-rose-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+              <p id="myDeviceAlertHint" class="text-[11px] font-semibold text-rose-900/90 leading-snug"></p>
             </div>
           </div>
-          <div id="managersManageList" class="space-y-2 pt-1"></div>
+
+          <div id="managersManageList" class="space-y-2.5 pt-1"></div>
         </div>
       </div>
 
       <!-- TAB 4: FIELD STAFF -->
       <div id="dpanel-staff" class="hidden mt-4 space-y-3">
         <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5">
-          <h4 class="text-sm font-extrabold text-slate-900">👷 אנשי צוות ותחזוקה בשטח</h4>
-          <div class="flex gap-2">
-            <input id="newStaffNameInput" placeholder="הוסף איש שטח..." class="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
-            <button type="button" onclick="addStaffMember()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl">+ הוסף</button>
+          <div>
+            <h4 class="text-sm font-extrabold text-slate-900">👷 אנשי צוות ותחזוקה בשטח</h4>
+            <p class="text-[11px] text-slate-600">הוסף אנשי שטח ושייך כל איש שטח למנהל האזור שלו.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+            <input id="newStaffNameInput" placeholder="שם איש שטח חדש..." class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />
+            <select id="newStaffManagerSelect" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800"></select>
+            <button type="button" onclick="addStaffMember()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2 rounded-xl">+ הוסף</button>
           </div>
           <div id="staffManageList" class="space-y-2 pt-1"></div>
         </div>
@@ -2091,7 +2110,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 31)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 32)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -2113,10 +2132,16 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
         </div>
 
-        <!-- Home Region Selector (Per Device - Tech / Manager) -->
-        <div id="menuHomeRegionWrapper" class="pt-2 border-t border-slate-200/80 space-y-1">
-          <label for="menuHomeRegionSelect" class="block text-[11px] font-extrabold text-teal-900">🏠 אזור הבית שלי (נפתח אוטומטית בכניסה במכשיר זה):</label>
-          <select id="menuHomeRegionSelect" onchange="setHomeRegion(this.value)" class="w-full bg-white border border-teal-200 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+        <!-- Active Manager & Home Region Selector (Per Device - Tech / Manager) -->
+        <div id="menuHomeRegionWrapper" class="pt-2 border-t border-slate-200/80 space-y-2">
+          <div class="space-y-1">
+            <label for="menuMyManagerSelect" class="block text-[11px] font-extrabold text-rose-900">🔔 מנהל האזור במכשיר זה (מסנן התראות דחופות לאזור שלך):</label>
+            <select id="menuMyManagerSelect" onchange="setMyManagerId(this.value)" class="w-full bg-white border border-rose-200 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+          </div>
+          <div class="space-y-1">
+            <label for="menuHomeRegionSelect" class="block text-[11px] font-extrabold text-teal-900">🏠 אזור הבית שלי (נפתח אוטומטית בכניסה במכשיר זה):</label>
+            <select id="menuHomeRegionSelect" onchange="setHomeRegion(this.value)" class="w-full bg-white border border-teal-200 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
+          </div>
         </div>
 
         <!-- Pinned Institutions Shortcut (Building Manager) -->
@@ -2572,8 +2597,8 @@ NOTIFY pgrst, 'reload schema';</pre>
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v31"></script>
-  <script src="app-features.js?v=perach-split-v31"></script>
+  <script src="app-core.js?v=perach-split-v32"></script>
+  <script src="app-features.js?v=perach-split-v32"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">

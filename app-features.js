@@ -1,4 +1,4 @@
-// Perach App Features v31
+// Perach App Features v32
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -389,8 +389,13 @@ function openPreFilledNewTicketFromParsed(parsed) {
     }
 
     const assignedSel = document.getElementById('ntAssigned');
-    if (assignedSel && parsed.assignedTo && staffList.includes(parsed.assignedTo)) {
-      assignedSel.value = parsed.assignedTo;
+    if (assignedSel) {
+      const targetReg = (parsed.garden && parsed.garden.region) || parsed.region || 'ALL';
+      const targetAssignee = parsed.assignedTo || getRegionalAssignee(targetReg);
+      assignedSel.innerHTML = buildAssigneeSelectOptionsHtml(targetReg, targetAssignee);
+      if (targetAssignee && Array.from(assignedSel.options).some(o => o.value === targetAssignee)) {
+        assignedSel.value = targetAssignee;
+      }
     }
 
     configureNewTicketModalRoleUi();
@@ -1457,7 +1462,7 @@ async function saveTicket(ticketObj, undoLabel = '', closedByOverride = '') {
     const prevObj = idx >= 0 ? snap.tickets[idx] : null;
     const becameUrgent = !prevObj || prevObj.priority !== 'דחופה';
     if (becameUrgent) {
-      dispatchUrgentTicketAlert(enriched);
+      dispatchUrgentTicketAlert(enriched, { fromLocalSave: true });
     }
   }
   startUndoWindow(snap, defaultLabel);
@@ -3903,7 +3908,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
     return compareGroupMetrics(a.allTickets, b.allTickets, sortMode);
   });
 
-  const memberChoices = [...staffList, ...(staffList.includes('לא משויך') ? [] : ['לא משויך'])];
+  const memberChoices = [...getAllAssignablePersonnel(), 'לא משויך'];
   let html = '';
 
   sortedRegions.forEach(rNode => {
@@ -3914,7 +3919,9 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
       : (isHomeReg && homeRegionOnly && collapsedRegions[rNode.region] === undefined
           ? false
           : isRegionCollapsed(rNode.region));
-    const mgrs = areaManagersList.filter(m => m.region === rNode.region || m.region === 'ALL').map(m => m.name).join(', ');
+    const regMgrObjs = getManagersForRegion(rNode.region);
+    const mgrs = regMgrObjs.map(m => m.name).join(', ');
+    const regTeamStaff = getStaffForRegion(rNode.region);
     const regUrgentCount = rNode.allTickets.filter(t => t.status !== 'טופלה' && t.priority === 'דחופה').length;
     const regActiveCount = rNode.open + rNode.inProg + rNode.waiting;
 
@@ -3928,7 +3935,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
               ? `<button type="button" onclick="event.stopPropagation(); setHomeRegion('', false)" title="בטל הגדרת אזור בית" class="text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-extrabold">🏠 אזור בית</button>`
               : `<button type="button" onclick="event.stopPropagation(); setHomeRegion('${escapeAttr(rNode.region)}', true)" title="הגדר כאזור הבית שלי" class="text-[10px] bg-white/10 hover:bg-white/25 text-teal-100 px-2 py-0.5 rounded-full font-bold transition">☆ קבע כבית</button>`
             }
-            ${mgrs ? `<span class="text-[11px] bg-white/15 text-teal-100 px-2 py-0.5 rounded-full font-semibold">👔 ${escapeHtml(mgrs)}</span>` : ''}
+            ${mgrs ? `<span class="text-[11px] bg-white/15 text-teal-100 px-2 py-0.5 rounded-full font-semibold">👔 ${escapeHtml(mgrs)}${regTeamStaff.length ? ` • 👷 ${escapeHtml(regTeamStaff.join(', '))}` : ''}</span>` : ''}
             ${regUrgentCount > 0 ? `<span class="text-[11px] bg-rose-600 text-white px-2 py-0.5 rounded-full font-extrabold">🔴 ${regUrgentCount} דחופות</span>` : ''}
           </div>
           <div class="flex items-center gap-2 text-xs font-extrabold shrink-0">
@@ -4231,7 +4238,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
   }
 
   const sorted = sortTicketsByMode(ticketList, sortMode);
-  const memberChoices = [...staffList, ...(staffList.includes('לא משויך') ? [] : ['לא משויך'])];
+  const memberChoices = [...getAllAssignablePersonnel(), 'לא משויך'];
 
   return sorted.map(t => {
     const ctx = resolveTicketContext(t);
@@ -4506,11 +4513,12 @@ function renderAdminView() {
     const st = regStats.get(reg) || { total: 0, done: 0 };
     const regGardensCount = regGardenCounts.get(reg) || 0;
     const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
-    const mgrs = areaManagersList.filter(m => m.region === reg || m.region === 'ALL').map(m => m.name).join(', ');
+    const mgrs = getManagersForRegion(reg).map(m => m.name).join(', ');
+    const regTeam = getStaffForRegion(reg).join(', ');
     return `
       <div>
         <div class="flex justify-between text-xs font-bold mb-1">
-          <span class="text-slate-800">🗺️ ${escapeHtml(reg)} <span class="text-slate-400 font-medium">(${regGardensCount} מוסדות${mgrs ? ' • מנהל: ' + escapeHtml(mgrs) : ''})</span></span>
+          <span class="text-slate-800">🗺️ ${escapeHtml(reg)} <span class="text-slate-400 font-medium">(${regGardensCount} מוסדות${mgrs ? ' • מנהל: ' + escapeHtml(mgrs) : ''}${regTeam ? ' • צוות: ' + escapeHtml(regTeam) : ''})</span></span>
           <span class="text-slate-500">${st.done}/${st.total} טופלו (${pct}%)</span>
         </div>
         <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
@@ -4969,11 +4977,12 @@ function openWorkModal(ticketId) {
   document.getElementById('wmNotes').value = t.notes || '';
 
   const wmAssigned = document.getElementById('wmAssignedSelect');
-  wmAssigned.innerHTML = `
-    ${staffList.map(name => `<option value="${escapeAttr(name)}">${escapeHtml(name)}</option>`).join('')}
-    <option value="לא משויך">ללא שיוך</option>
-  `;
-  wmAssigned.value = (staffList.includes(t.assigned_to) || t.assigned_to === 'לא משויך') ? t.assigned_to : (staffList[0] || 'לא משויך');
+  wmAssigned.innerHTML = buildAssigneeSelectOptionsHtml(ctx.region, t.assigned_to);
+  if (t.assigned_to && Array.from(wmAssigned.options).some(o => o.value === t.assigned_to)) {
+    wmAssigned.value = t.assigned_to;
+  } else {
+    wmAssigned.value = getRegionalAssignee(ctx.region);
+  }
 
   // Show administrative sections only in Manager Mode; keep all ticket-handling controls visible in View Mode
   const mgrOnly = isManagerMode();
@@ -5272,9 +5281,10 @@ async function confirmTransferTicketInstitution() {
     document.getElementById('wmRegionBadge').textContent = newGarden.region || '';
     document.getElementById('wmAddressText').textContent = nav.label;
     document.getElementById('wmWazeLink').href = nav.wazeUrl;
-    if (updateAssignee) {
-      const wmAssigned = document.getElementById('wmAssignedSelect');
-      if (wmAssigned && (staffList.includes(updated.assigned_to) || updated.assigned_to === 'לא משויך')) {
+    const wmAssigned = document.getElementById('wmAssignedSelect');
+    if (wmAssigned) {
+      wmAssigned.innerHTML = buildAssigneeSelectOptionsHtml(newGarden.region, updated.assigned_to);
+      if (updated.assigned_to && Array.from(wmAssigned.options).some(o => o.value === updated.assigned_to)) {
         wmAssigned.value = updated.assigned_to;
       }
     }
