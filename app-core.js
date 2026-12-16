@@ -1,4 +1,4 @@
-// Perach App Core v33
+// Perach App Core v34
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -615,7 +615,6 @@ function updateEditModeUi(skipRender = false) {
   }
 
   if (editMode === 'manager') {
-
     if (menuRoleIcon) menuRoleIcon.textContent = '🔓';
     if (menuRoleTitle) menuRoleTitle.textContent = 'מנהל אזור';
     if (menuRoleSub) menuRoleSub.textContent = 'גישה מלאה לניהול מוסדות, צוות וקודים';
@@ -662,7 +661,6 @@ function updateEditModeUi(skipRender = false) {
 
     switchRole(currentRole || 'tech', skipRender);
   } else if (editMode === 'teacher') {
-
     if (menuRoleIcon) menuRoleIcon.textContent = '🏫';
     if (menuRoleTitle) menuRoleTitle.textContent = 'אחראית מבנה';
     if (menuRoleSub) menuRoleSub.textContent = 'פתיחת קריאות ומעקב אחר כל הקריאות';
@@ -688,7 +686,6 @@ function updateEditModeUi(skipRender = false) {
       ensureArchiveLoaded(false);
     }
   } else {
-
     if (menuRoleIcon) menuRoleIcon.textContent = '🛠️';
     if (menuRoleTitle) menuRoleTitle.textContent = 'איש שטח';
     if (menuRoleSub) menuRoleSub.textContent = 'צפייה בקריאות, סבב יומי ועדכון סטטוס';
@@ -1491,6 +1488,7 @@ function normalizeAddressForCompare(addr, town = '') {
   return a;
 }
 
+// Safe auto-merge: merges ONLY when names match AND addresses do NOT conflict (never merges two distinct addresses)
 function findMatchingGardensForMerge(excludeId, candidateName, candidateTown, candidateAddress = '') {
   const cleanName = String(candidateName || '').trim();
   const cleanTown = String(candidateTown || '').trim();
@@ -1513,7 +1511,7 @@ function findMatchingGardensForMerge(excludeId, candidateName, candidateTown, ca
     if (!nameMatches) return false;
 
     const gAddrNorm = normalizeAddressForCompare(g.address, gTown);
-    // If both institutions have explicit addresses and they differ -> NOT the same institution
+    // Strict rule: if both institutions have addresses and they differ -> NEVER merge!
     if (candAddrNorm && gAddrNorm && candAddrNorm !== gAddrNorm) {
       return false;
     }
@@ -2017,31 +2015,14 @@ function getHebrewTokenVariants(tok) {
   const add = (v) => { if (v && !out.includes(v)) out.push(v); };
   add(tok);
 
-  const bases = [tok];
   // Strip leading Hebrew prefixes (ה/ב/ל/מ/ו/כ/ש) and double prefixes (וה/בה/לה/מה)
   if (tok.length >= 3 && /^[הבלמוכש]/.test(tok)) {
     const stripped = tok.slice(1);
     add(stripped);
-    bases.push(stripped);
     if (stripped.length >= 3 && stripped[0] === 'ה') {
-      const stripped2 = stripped.slice(1);
-      add(stripped2);
-      bases.push(stripped2);
+      add(stripped.slice(1));
     }
   }
-
-  // Strip common Hebrew plural / feminine / construct endings when resulting stem has >= 3 letters
-  bases.forEach(b => {
-    if (b.length >= 5 && (b.endsWith('ימ') || b.endsWith('ות'))) {
-      add(b.slice(0, -2));
-    }
-    if (b.length >= 4 && b.endsWith('י')) {
-      add(b.slice(0, -1));
-    }
-    if (b.length >= 4 && b.endsWith('ה')) {
-      add(b.slice(0, -1));
-    }
-  });
 
   return out;
 }
@@ -2058,16 +2039,12 @@ function matchesSmartSearch(haystack, rawQuery) {
   const qFin = normalizeHebrewFinals(qNorm);
   if (hFin.includes(qFin)) return true;
 
-  const hCompact = hFin.replace(/\s+/g, '');
-  const qCompact = qFin.replace(/\s+/g, '');
-  if (qCompact.length >= 2 && hCompact.includes(qCompact)) return true;
-
   const hWords = hFin.split(' ').filter(Boolean);
   const hWordVariants = new Set();
   for (let i = 0; i < hWords.length; i++) {
     const vars = getHebrewTokenVariants(hWords[i]);
     for (let j = 0; j < vars.length; j++) {
-      if (vars[j].length >= 3) hWordVariants.add(vars[j]);
+      if (vars[j].length >= 2) hWordVariants.add(vars[j]);
     }
   }
 
@@ -2075,8 +2052,11 @@ function matchesSmartSearch(haystack, rawQuery) {
     const vars = getHebrewTokenVariants(tok);
     for (let i = 0; i < vars.length; i++) {
       const v = vars[i];
-      if (hFin.includes(v) || hCompact.includes(v)) return true;
-      if (v.length >= 3 && hWordVariants.has(v)) return true;
+      if (!v) continue;
+      for (const hw of hWordVariants) {
+        if (hw.startsWith(v)) return true;
+      }
+      if (v.length >= 3 && hFin.includes(v)) return true;
     }
     return false;
   };
@@ -3913,7 +3893,6 @@ function updateShopSingleTicketMatchPreview() {
 
     if (hint) hint.textContent = `הפריט ישויך אוטומטית לקריאה שנבחרה ויתווסף לחומרים החסרים שלה.`;
   } else if (matches.length > 0 && gId) {
-    // Open tickets exist at this institution, but none strongly matched the item keywords
     box.className = 'bg-amber-50/80 border-2 border-amber-300 rounded-xl p-2.5 space-y-2';
     badge.className = 'text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-200 text-amber-950';
     badge.textContent = `⚠️ אין התאמה מדויקת (${matches.length} פתוחות במוסד)`;
@@ -3978,13 +3957,11 @@ async function submitSingleShoppingItem(e) {
     created_at: new Date().toISOString()
   });
 
-  // Case 1: No matching open ticket found (or user chose to open a new one) -> Ask the user!
   if (chosenTicketVal === '__PROMPT_NEW__' || chosenTicketVal === '__NEW_TICKET__') {
     openShopNoTicketPromptSingle(draftItem);
     return;
   }
 
-  // Case 2: Matched / Selected an existing open ticket -> Link & sync immediately!
   await flushPreviousUndoIfPending();
   const snap = cloneStateSnapshot(`נוסף לרשימת הקניות: ${name}`);
 
@@ -4326,7 +4303,6 @@ async function confirmShopNoTicketOpenNew() {
     return;
   }
 
-  // Bulk mode
   const rowsToCreate = state.bulkUnmatched.filter(r => r.createTicket);
   if (rowsToCreate.some(r => !r.gardenId)) {
     alert('יש פריטים מסומנים לפתיחת קריאה שעדיין לא נבחר להם מוסד. נא לבחור מוסד או לבטל סימון.');
@@ -4361,7 +4337,6 @@ async function confirmShopNoTicketKeepShoppingOnly() {
     return;
   }
 
-  // Bulk mode -> keep all unmatched items as shopping-only, still link the already-linked ones!
   await finalizeBulkShoppingCommit(state.bulkLinked, state.bulkUnmatched, false);
 }
 
@@ -4592,7 +4567,6 @@ function updateBulkShoppingDraft(idx, field, value) {
     item.gardenId = String(value || '');
     const g = item.gardenId ? gardensList.find(x => x.id === item.gardenId) : null;
     item.gardenLabel = g ? gardenDisplayTitle(g) : '';
-    // Re-match open ticket for new institution
     const matches = findMatchingOpenTicketsForShoppingItem(item.name, item.category, item.gardenId);
     const topStrong = matches.find(m => m.isStrongMatch);
     item.ticketId = topStrong ? topStrong.ticket.id : '__PROMPT_NEW__';
@@ -4821,7 +4795,6 @@ function renderShoppingLinkTicketsList() {
     if (smartMatches.length > 0) {
       candidates = smartMatches;
     } else {
-      // Fallback: show nationwide smart matches if institution had none
       candidates = findMatchingOpenTicketsForShoppingItem(item.name, item.category, '');
     }
   } else {
@@ -5069,7 +5042,6 @@ async function confirmShoppingItemRoute() {
   const targetLabel = g ? gardenDisplayTitle(g) : 'מלאי כללי / רכב';
   const snap = cloneStateSnapshot(`נותב "${item.name}" אל ${targetLabel}`);
 
-  // If moving to a different institution, unlink from old institution's ticket and try auto-linking to new institution's open ticket
   const oldTicket = resolveShoppingItemTicket(item);
   if (oldTicket && (!g || resolveTicketContext(oldTicket).garden?.id !== g.id)) {
     upsertTicketMaterialInPlace(oldTicket, item, true);
@@ -5103,7 +5075,6 @@ async function confirmShoppingItemRoute() {
     ? `🏫 נותב "${nextItem.name}" ← ${targetLabel} (🔗 שויך לקריאה ${autoLinkedTicket.id})`
     : `🏫 נותב "${nextItem.name}" ← ${targetLabel}`);
 
-  // If routed to a specific institution and NO matching open ticket was found -> ask whether to open a new ticket!
   if (g && !autoLinkedTicket) {
     openShopNoTicketPromptSingle(nextItem, nextItem.id);
   }
@@ -5394,7 +5365,6 @@ function renderShoppingList() {
   }).join('');
 }
 
-// Allowed in View Mode as well (only changes status of existing ticket)
 async function markPartSupplied(ticketId) {
   const t = tickets.find(x => x.id === ticketId);
   if (!t) return;
@@ -6639,7 +6609,6 @@ function setHomeRegion(regionName, forceOnly = true) {
   homeRegion = String(regionName || '').trim();
   homeRegionOnly = homeRegion ? Boolean(forceOnly) : false;
   if (homeRegion) {
-    // Auto-expand the user's home region so settlements are immediately visible
     collapsedRegions[homeRegion] = false;
   }
   saveHomeRegionState();
@@ -6815,7 +6784,6 @@ function persistMaterialsDictionaryState() {
     payload: [{ key: 'materials_dictionary', value: materialsDictionary, updated_at: new Date().toISOString() }]
   });
   saveLocalCache();
-  // Fire-and-forget cloud sync if idle
   if (!undoCommitTimeout && navigator.onLine !== false) {
     flushOfflineOutbox().then(ok => {
       if (ok) setSyncState('online');
@@ -7030,7 +6998,6 @@ function autoPopulateDailyRouteFromActiveTickets() {
     return;
   }
 
-  // Prefer homeRegion if set and has open tickets, otherwise use all active tickets
   let pool = activeTickets;
   if (homeRegion && getAllRegions().includes(homeRegion)) {
     const homePool = activeTickets.filter(t => resolveTicketContext(t).region === homeRegion);
@@ -7090,7 +7057,6 @@ function renderDailyRouteModal() {
   const addSel = document.getElementById('dailyRouteAddSelect');
   if (!stopsBox || !nextBox) return;
 
-  // Populate quick-add dropdown (prefer gardens with open tickets first!)
   if (addSel) {
     const activeByGarden = new Map();
     tickets.forEach(t => {
@@ -7121,7 +7087,6 @@ function renderDailyRouteModal() {
     .map(id => gardensList.find(g => g.id === id))
     .filter(Boolean);
 
-  // Update checklist tab badge even when on route tab
   const loadData = computeTruckLoadChecklist();
   const tabBadge = document.getElementById('drChecklistTabBadge');
   if (tabBadge) {
@@ -7280,10 +7245,10 @@ function computeTruckLoadChecklist() {
   const checkedSet = new Set(Array.isArray(dailyRoute.checkedKeys) ? dailyRoute.checkedKeys : []);
   const manualList = Array.isArray(dailyRoute.manualItems) ? dailyRoute.manualItems : [];
 
-  const mustLoadMap = new Map();     // key -> { key, name, count, sources: [] }
-  const backupKitMap = new Map();    // key -> { key, name, count, ruleLabels: Set, sources: [] }
-  const historyMap = new Map();      // key -> { key, name, pastCount, sources: [] }
-  const diagnosticTickets = [];      // { ticket, gardenLabel }
+  const mustLoadMap = new Map();
+  const backupKitMap = new Map();
+  const historyMap = new Map();
+  const diagnosticTickets = [];
 
   const activeRouteTickets = [];
   const validStopIds = new Set(validStops.map(g => g.id));
@@ -7295,7 +7260,6 @@ function computeTruckLoadChecklist() {
     });
   });
 
-  // Also pull direct Shopping List items routed to any stop in today's route into Must-Load!
   const countedLinkedTicketMats = new Set();
   shoppingItems.forEach(item => {
     if (!item.gardenId || !validStopIds.has(item.gardenId)) return;
@@ -7319,7 +7283,6 @@ function computeTruckLoadChecklist() {
     entry.sources.push(`${gLabel} (${statusTag} • מרשימת קניות)`);
   });
 
-  // Closed tickets pool for Layer 3 historical learning
   const closedTicketsWithMats = tickets.filter(t => t.status === 'טופלה' && Array.isArray(t.materials) && t.materials.length > 0);
 
   activeRouteTickets.forEach(({ t, gLabel }) => {
@@ -7329,7 +7292,6 @@ function computeTruckLoadChecklist() {
 
     let hasAnyIdentifiedNeed = false;
 
-    // Layer 1: Explicit materials on ticket (or waiting-for-part ticket title)
     if (explicitMats.length > 0) {
       hasAnyIdentifiedNeed = true;
       explicitMats.forEach(rawMat => {
@@ -7359,7 +7321,6 @@ function computeTruckLoadChecklist() {
       });
     }
 
-    // Layer 2: Smart Materials Dictionary keyword matching
     const ticketHaystack = `${t.title || ''} ${t.description || ''} ${t.notes || ''}`;
     const matchedRules = materialsDictionary.filter(rule => {
       if (!rule.keywords || !rule.keywords.length) return false;
@@ -7371,7 +7332,6 @@ function computeTruckLoadChecklist() {
       matchedRules.forEach(rule => {
         (rule.materials || []).forEach(matName => {
           const normMat = normalizeMaterialKey(matName);
-          // Skip if already in Must-Load
           if (mustLoadMap.has('must:' + normMat)) return;
           const bkKey = 'bk:' + normMat;
           if (!backupKitMap.has(bkKey)) {
@@ -7392,7 +7352,6 @@ function computeTruckLoadChecklist() {
       });
     }
 
-    // Layer 3: Learn from historical closed tickets with similar fault or same category
     const titleTokens = normalizeHebrewFinals(normalizeSearchText(t.title || ''))
       .split(' ')
       .filter(w => w.length >= 3 && !HEBREW_SEARCH_GENERIC_TOKENS.has(w));
@@ -7437,7 +7396,6 @@ function computeTruckLoadChecklist() {
       });
     }
 
-    // Layer 4: Needs field diagnosis first
     if (!hasAnyIdentifiedNeed) {
       diagnosticTickets.push({ ticket: t, gardenLabel: gLabel });
     }
@@ -7566,7 +7524,6 @@ function renderTruckLoadingChecklist() {
 
   let html = '';
 
-  // Manual personal items section
   if (data.manualItems.length > 0) {
     html += `
       <div class="space-y-1.5">
@@ -7591,7 +7548,6 @@ function renderTruckLoadingChecklist() {
     `;
   }
 
-  // Section 1: Must-Load (Explicitly ordered/assigned on today's tickets)
   if (data.mustLoad.length > 0) {
     html += `
       <div class="space-y-1.5">
@@ -7621,7 +7577,6 @@ function renderTruckLoadingChecklist() {
     `;
   }
 
-  // Section 2: Smart Backup Kit (Derived from fault keywords + materialsDictionary)
   if (data.backupKit.length > 0) {
     html += `
       <div class="space-y-1.5">
@@ -7650,7 +7605,6 @@ function renderTruckLoadingChecklist() {
     `;
   }
 
-  // Section 3: Learned from Past Closed Repairs
   if (data.historyItems.length > 0) {
     html += `
       <div class="space-y-1.5">
@@ -7679,7 +7633,6 @@ function renderTruckLoadingChecklist() {
     `;
   }
 
-  // Section 4: Diagnostic / General Tickets
   if (data.diagnosticTickets.length > 0) {
     html += `
       <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-1.5">
@@ -7940,7 +7893,6 @@ function showExitSwipeToast() {
 }
 
 function closeTopmostSubModalIfOpen() {
-  // Ordered from highest z-index / innermost sub-modal down to main modals
   const subModalClosers = [
     { id: 'imageModal', close: () => document.getElementById('imageModal')?.classList.add('hidden') },
     { id: 'completionCardModal', close: () => { if (typeof closeCompletionCardModal === 'function') closeCompletionCardModal(); } },
@@ -7991,7 +7943,6 @@ function initMobileDoubleBackExitGuard() {
   window.addEventListener('popstate', function() {
     const now = Date.now();
 
-    // 1. If a sub-modal (like editing a ticket, lightbox, menu, etc.) is open -> close ONLY that sub-modal and keep the user inside the app / "הסבב שלי"
     if (closeTopmostSubModalIfOpen()) {
       try {
         window.history.pushState({ perachGuard: 'trap' }, document.title, window.location.href);
@@ -7999,7 +7950,6 @@ function initMobileDoubleBackExitGuard() {
       return;
     }
 
-    // 2. If user is inside "הסבב שלי" and swipes back -> close "הסבב שלי" cleanly to main screen (or require double swipe)
     const drModal = document.getElementById('dailyRouteModal');
     if (drModal && !drModal.classList.contains('hidden')) {
       if (now - _lastExitSwipeTs < 2400) {
@@ -8016,7 +7966,6 @@ function initMobileDoubleBackExitGuard() {
       return;
     }
 
-    // 3. On the main screen -> require 2nd swipe within 2.4s to exit the app
     if (now - _lastExitSwipeTs < 2400) {
       _lastExitSwipeTs = 0;
       document.getElementById('exitAppToastBar')?.classList.add('hidden');
