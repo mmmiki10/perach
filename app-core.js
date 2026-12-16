@@ -1,3 +1,4 @@
+// Perach App Core v28
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -10,6 +11,7 @@ const STORAGE_KEY_MANAGERS = 'perach_shomron_managers_v4';
 const STORAGE_KEY_OUTBOX = 'perach_shomron_outbox_v4';
 const STORAGE_KEY_TICKET_META = 'perach_shomron_ticket_meta_v1';
 const STORAGE_KEY_HOME_REGION = 'perach_shomron_home_region_v1';
+const STORAGE_KEY_MY_INSTITUTIONS = 'perach_shomron_my_institutions_v1';
 const STORAGE_KEY_DAILY_ROUTE = 'perach_shomron_daily_route_v1';
 const STORAGE_KEY_MATERIALS_DICT = 'perach_shomron_materials_dict_v1';
 const STORAGE_KEY_SHOPPING_ITEMS = 'perach_shomron_shopping_items_v1';
@@ -98,6 +100,7 @@ let offlineOutbox = [];
 let ticketMetaMap = {};
 let homeRegion = '';
 let homeRegionOnly = true;
+let myInstitutions = { gardenIds: [], onlyMine: true };
 let dailyRoute = { date: '', gardenIds: [], checkedKeys: [], manualItems: [] };
 let activeDailyRouteTab = 'route';
 let shoppingItems = [];
@@ -193,6 +196,7 @@ function cloneStateSnapshot(label) {
     staffList: JSON.parse(JSON.stringify(staffList)),
     gardensList: JSON.parse(JSON.stringify(gardensList)),
     shoppingItems: JSON.parse(JSON.stringify(shoppingItems)),
+    ticketMetaMap: JSON.parse(JSON.stringify(ticketMetaMap)),
     offlineOutbox: JSON.parse(JSON.stringify(offlineOutbox))
   };
 }
@@ -327,6 +331,7 @@ async function triggerUndoAction() {
   staffList = snap.staffList;
   gardensList = snap.gardensList;
   if (Array.isArray(snap.shoppingItems)) shoppingItems = snap.shoppingItems;
+  if (snap.ticketMetaMap && typeof snap.ticketMetaMap === 'object') ticketMetaMap = snap.ticketMetaMap;
   offlineOutbox = snap.offlineOutbox;
   invalidatePerfCaches();
 
@@ -584,6 +589,8 @@ function updateEditModeUi(skipRender = false) {
   const menuDailyRouteBtn = document.getElementById('menuDailyRouteBtn');
   const menuShoppingBtn = document.getElementById('menuShoppingBtn');
   const menuLoadArchiveBtn = document.getElementById('menuLoadArchiveBtn');
+  const menuHomeRegionWrapper = document.getElementById('menuHomeRegionWrapper');
+  const menuMyInstitutionsBtn = document.getElementById('menuMyInstitutionsBtn');
 
   const bottomStandard = document.getElementById('bottomBarStandard');
   const bottomTeacher = document.getElementById('bottomBarTeacher');
@@ -614,6 +621,8 @@ function updateEditModeUi(skipRender = false) {
     if (menuDailyRouteBtn) menuDailyRouteBtn.classList.remove('hidden');
     if (menuShoppingBtn) menuShoppingBtn.classList.remove('hidden');
     if (menuLoadArchiveBtn) menuLoadArchiveBtn.classList.remove('hidden');
+    if (menuHomeRegionWrapper) menuHomeRegionWrapper.classList.remove('hidden');
+    if (menuMyInstitutionsBtn) menuMyInstitutionsBtn.classList.add('hidden');
 
     if (bottomStandard) bottomStandard.classList.remove('hidden');
     if (bottomTeacher) bottomTeacher.classList.add('hidden');
@@ -659,6 +668,8 @@ function updateEditModeUi(skipRender = false) {
     if (menuDailyRouteBtn) menuDailyRouteBtn.classList.add('hidden');
     if (menuShoppingBtn) menuShoppingBtn.classList.add('hidden');
     if (menuLoadArchiveBtn) menuLoadArchiveBtn.classList.add('hidden');
+    if (menuHomeRegionWrapper) menuHomeRegionWrapper.classList.add('hidden');
+    if (menuMyInstitutionsBtn) menuMyInstitutionsBtn.classList.remove('hidden');
 
     if (bottomStandard) bottomStandard.classList.add('hidden');
     if (bottomTeacher) bottomTeacher.classList.remove('hidden');
@@ -683,6 +694,8 @@ function updateEditModeUi(skipRender = false) {
     if (menuDailyRouteBtn) menuDailyRouteBtn.classList.remove('hidden');
     if (menuShoppingBtn) menuShoppingBtn.classList.remove('hidden');
     if (menuLoadArchiveBtn) menuLoadArchiveBtn.classList.remove('hidden');
+    if (menuHomeRegionWrapper) menuHomeRegionWrapper.classList.remove('hidden');
+    if (menuMyInstitutionsBtn) menuMyInstitutionsBtn.classList.add('hidden');
 
     if (bottomStandard) bottomStandard.classList.remove('hidden');
     if (bottomTeacher) bottomTeacher.classList.add('hidden');
@@ -921,7 +934,7 @@ function lockEditMode() {
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_OPEN_KEY);
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_TAB_KEY);
   } catch (e) {}
-  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'].forEach(id => {
+  ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
@@ -1669,7 +1682,7 @@ function buildNavigationInfo(gardenObj, fallbackLabel, fallbackTown) {
 }
 
 function isAnyModalOpen() {
-  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal'];
+  const modalIds = ['newTicketModal', 'workModal', 'directoryModal', 'sqlModal', 'addressModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'pinUnlockModal', 'changePinModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal'];
   return modalIds.some(id => {
     const el = document.getElementById(id);
     return el && !el.classList.contains('hidden');
@@ -1788,9 +1801,37 @@ async function flushOfflineOutbox() {
           hadError = true;
         }
       } else if (op.type === 'upsert_directory') {
-        const { error } = await sb.from('app_config').upsert(op.payload, { onConflict: 'key' });
+        let dirPayload = op.payload;
+        if (op.key === 'ticket_meta' && Array.isArray(dirPayload)) {
+          let metaReplaced = false;
+          const clonedPayload = JSON.parse(JSON.stringify(dirPayload));
+          for (const row of clonedPayload) {
+            if (row && row.key === 'ticket_meta' && row.value && typeof row.value === 'object') {
+              for (const tId of Object.keys(row.value)) {
+                const entry = row.value[tId];
+                if (entry && Array.isArray(entry.bm_updates)) {
+                  for (let uIdx = 0; uIdx < entry.bm_updates.length; uIdx++) {
+                    const upd = entry.bm_updates[uIdx];
+                    if (upd && upd.photo && String(upd.photo).startsWith('data:image/')) {
+                      const uploadedUrl = await uploadPhotoToCloudStorage(upd.photo, tId, 'bm-' + uIdx);
+                      if (uploadedUrl !== upd.photo) {
+                        upd.photo = uploadedUrl;
+                        metaReplaced = true;
+                        if (ticketMetaMap[tId] && Array.isArray(ticketMetaMap[tId].bm_updates) && ticketMetaMap[tId].bm_updates[uIdx]) {
+                          ticketMetaMap[tId].bm_updates[uIdx].photo = uploadedUrl;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (metaReplaced) dirPayload = clonedPayload;
+        }
+        const { error } = await sb.from('app_config').upsert(dirPayload, { onConflict: 'key' });
         if (error) {
-          remaining.push(op);
+          remaining.push({ ...op, payload: dirPayload });
           hadError = true;
         }
       }
@@ -2005,6 +2046,7 @@ function loadLocalCache() {
   } catch (e) {}
 
   loadHomeRegionState();
+  loadMyInstitutionsState();
   loadDailyRouteState();
   loadMaterialsDictionaryState();
   loadShoppingItemsState();
@@ -2262,7 +2304,11 @@ function computeLightStateFingerprint() {
   const rSig = regionsList.join('|');
   const mSig = areaManagersList.map(m => `${m.id}|${m.name}|${m.region}`).join('~');
   const sSig = staffList.join('|');
-  const tmSig = Object.keys(ticketMetaMap).length;
+  const tmSig = Object.keys(ticketMetaMap).map(k => {
+    const m = ticketMetaMap[k] || {};
+    const uCount = Array.isArray(m.bm_updates) ? m.bm_updates.length : 0;
+    return `${k}:${m.closed_at || ''}:${uCount}`;
+  }).join(',');
   const mdSig = materialsDictionary.map(r => `${r.id}|${r.label}|${(r.keywords || []).join(',')}|${(r.materials || []).join(',')}`).join('~');
   const shSig = shoppingItems.map(s => `${s.id}|${s.name}|${s.qty}|${s.category}|${s.gardenId || ''}|${s.ticketId || ''}|${s.status}`).join('~');
   const pSig = `${currentManagerPin}|${currentTeacherPin}|${currentTechPin}|${archiveClosedCount}`;
@@ -2560,6 +2606,7 @@ function syncDirectoryControls() {
   }
   updateDailyRouteBadges();
   updateArchiveMenuUi();
+  updateMyInstitutionsBadges();
   const menuHomeSel = document.getElementById('menuHomeRegionSelect');
   if (menuHomeSel) {
     menuHomeSel.innerHTML = `<option value="">🌍 כל הארץ (ללא אזור בית קבוע)</option>` +
@@ -5714,7 +5761,9 @@ function getCurrentActorLabel(ticketObj = null) {
 
 function recordTicketClosedMeta(ticketId, closedByName = '') {
   if (!ticketId) return;
+  const prev = (ticketMetaMap[ticketId] && typeof ticketMetaMap[ticketId] === 'object') ? ticketMetaMap[ticketId] : {};
   ticketMetaMap[ticketId] = {
+    ...prev,
     closed_at: new Date().toISOString(),
     closed_by: (closedByName || '').trim() || getCurrentActorLabel()
   };
@@ -5727,12 +5776,113 @@ function recordTicketClosedMeta(ticketId, closedByName = '') {
 
 function clearTicketClosedMeta(ticketId) {
   if (!ticketId || !ticketMetaMap[ticketId]) return;
-  delete ticketMetaMap[ticketId];
+  const prev = ticketMetaMap[ticketId];
+  if (prev && Array.isArray(prev.bm_updates) && prev.bm_updates.length > 0) {
+    const cleaned = { ...prev };
+    delete cleaned.closed_at;
+    delete cleaned.closed_by;
+    ticketMetaMap[ticketId] = cleaned;
+  } else {
+    delete ticketMetaMap[ticketId];
+  }
   enqueueOfflineOp({
     type: 'upsert_directory',
     key: 'ticket_meta',
     payload: [{ key: 'ticket_meta', value: ticketMetaMap, updated_at: new Date().toISOString() }]
   });
+}
+
+function getTicketBuildingUpdates(ticketId) {
+  const meta = getTicketMeta(ticketId);
+  if (!meta || !Array.isArray(meta.bm_updates)) return [];
+  return meta.bm_updates.filter(u => u && (u.text || u.photo));
+}
+
+function buildBuildingUpdatesStripHtml(ticketId, compact = false) {
+  const updates = getTicketBuildingUpdates(ticketId);
+  if (!updates.length) return '';
+  return `
+    <div class="mt-2 bg-sky-50/90 border border-sky-200/90 rounded-xl ${compact ? 'p-2' : 'p-2.5'} space-y-1.5">
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[11px] font-extrabold text-sky-950">💬 עדכונים מאחראית מבנה (${updates.length}):</span>
+      </div>
+      <div class="space-y-1.5">
+        ${updates.map(u => `
+          <div class="bg-white/95 border border-sky-200/70 rounded-lg px-2.5 py-1.5 space-y-1">
+            <div class="flex items-start justify-between gap-2">
+              <span class="text-xs font-bold text-slate-800 leading-snug">${u.text ? escapeHtml(u.text) : '📷 צורפה תמונה נוספת'}</span>
+              ${u.created_at ? `<span class="text-[10px] font-bold text-slate-400 shrink-0">${escapeHtml(formatDateTimeShortHe(u.created_at))}</span>` : ''}
+            </div>
+            ${u.photo ? `<img onclick="event.stopPropagation(); openLightbox('${u.photo}')" src="${u.photo}" alt="תמונה נוספת" class="w-16 h-16 object-cover rounded-lg border border-sky-300 cursor-pointer mt-1" />` : ''}
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+// ==================== BUILDING MANAGER PINNED INSTITUTIONS ("המוסד שלי") ====================
+function loadMyInstitutionsState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MY_INSTITUTIONS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.gardenIds)) {
+        myInstitutions = {
+          gardenIds: parsed.gardenIds.map(x => String(x || '').trim()).filter(Boolean),
+          onlyMine: parsed.onlyMine !== undefined ? Boolean(parsed.onlyMine) : true
+        };
+        return;
+      }
+    }
+  } catch (e) {}
+  myInstitutions = { gardenIds: [], onlyMine: true };
+}
+
+function saveMyInstitutionsState() {
+  try {
+    localStorage.setItem(STORAGE_KEY_MY_INSTITUTIONS, JSON.stringify(myInstitutions));
+  } catch (e) {}
+  updateMyInstitutionsBadges();
+}
+
+function getValidMyInstitutions() {
+  if (!myInstitutions || !Array.isArray(myInstitutions.gardenIds)) return [];
+  const byId = new Map(gardensList.map(g => [g.id, g]));
+  return myInstitutions.gardenIds.map(id => byId.get(id)).filter(Boolean);
+}
+
+function isGardenPinnedByTeacher(gardenId) {
+  return Boolean(gardenId && myInstitutions && Array.isArray(myInstitutions.gardenIds) && myInstitutions.gardenIds.includes(gardenId));
+}
+
+function updateMyInstitutionsBadges() {
+  const valid = getValidMyInstitutions();
+  const badge = document.getElementById('menuMyInstitutionsBadge');
+  if (badge) badge.textContent = String(valid.length);
+}
+
+function togglePinMyInstitution(gardenId) {
+  if (!gardenId) return;
+  if (!Array.isArray(myInstitutions.gardenIds)) myInstitutions.gardenIds = [];
+  if (myInstitutions.gardenIds.includes(gardenId)) {
+    myInstitutions.gardenIds = myInstitutions.gardenIds.filter(id => id !== gardenId);
+  } else {
+    myInstitutions.gardenIds.push(gardenId);
+    myInstitutions.onlyMine = true;
+  }
+  saveMyInstitutionsState();
+  if (typeof renderMyInstitutionsModalList === 'function') {
+    const m = document.getElementById('myInstitutionsModal');
+    if (m && !m.classList.contains('hidden')) renderMyInstitutionsModalList();
+  }
+  if (typeof renderTeacherView === 'function') renderTeacherView();
+}
+
+function setTeacherOnlyMine(onlyMine) {
+  myInstitutions.onlyMine = Boolean(onlyMine);
+  saveMyInstitutionsState();
+  if (typeof renderTeacherView === 'function') renderTeacherView();
 }
 
 function formatDateTimeShortHe(isoStr) {
@@ -6497,7 +6647,10 @@ function renderDailyRouteModal() {
       ${buildBuildingFileHtml(s.g, true)}
 
       ${s.done ? `
-        <div class="text-xs font-extrabold text-emerald-700 bg-white/80 border border-emerald-200 rounded-xl px-3 py-2">✅ אין קריאות פתוחות בתחנה זו — ממשיכים ליעד הבא!</div>
+        <div class="bg-white/90 border border-emerald-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-extrabold text-emerald-700">✅ כל הקריאות בתחנה זו טופלו!</span>
+          <button type="button" onclick="openMultiWhatsAppReportForGarden('${escapeAttr(s.g.id)}', '${escapeAttr(gardenDisplayTitle(s.g))}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-2xs transition">💬 שלח סיכום למוסד</button>
+        </div>
       ` : `
         <div class="space-y-1.5">
           ${s.activeTks.map(t => `
@@ -7203,6 +7356,9 @@ function closeTopmostSubModalIfOpen() {
   // Ordered from highest z-index / innermost sub-modal down to main modals
   const subModalClosers = [
     { id: 'imageModal', close: () => document.getElementById('imageModal')?.classList.add('hidden') },
+    { id: 'completionCardModal', close: () => { if (typeof closeCompletionCardModal === 'function') closeCompletionCardModal(); } },
+    { id: 'teacherTicketUpdateModal', close: () => { if (typeof closeTeacherTicketUpdateModal === 'function') closeTeacherTicketUpdateModal(); } },
+    { id: 'myInstitutionsModal', close: () => { if (typeof closeMyInstitutionsModal === 'function') closeMyInstitutionsModal(); } },
     { id: 'waMultiReportModal', close: () => { if (typeof closeMultiWhatsAppReportModal === 'function') closeMultiWhatsAppReportModal(); } },
     { id: 'shopNoTicketPromptModal', close: () => { if (typeof closeShopNoTicketPromptModal === 'function') closeShopNoTicketPromptModal(); } },
     { id: 'shoppingLinkTicketModal', close: () => { if (typeof closeShoppingLinkTicketModal === 'function') closeShoppingLinkTicketModal(); } },

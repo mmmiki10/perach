@@ -275,21 +275,38 @@
 
     <!-- ==================== DEDICATED BUILDING MANAGER VIEW ==================== -->
     <section id="view-teacher" class="hidden space-y-3.5">
-      <div class="bg-gradient-to-l from-sky-800 to-teal-700 text-white rounded-2xl p-4 shadow-md space-y-3">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h2 class="text-base sm:text-lg font-extrabold leading-tight">🏫 מוקד אחראית מבנה • קריאות ומעקב</h2>
-            <p class="text-xs text-sky-100 mt-1 leading-relaxed">לחץ על אזור ← יישוב ← מוסד כדי לראות את כל הקריאות (פתוחות, בטיפול וסגורות) או לפתוח קריאה חדשה</p>
+      <!-- Dynamic Hero Banner (adapts to pinned institution) -->
+      <div id="teacherHeroBanner" class="bg-gradient-to-l from-sky-800 via-teal-800 to-teal-700 text-white rounded-2xl p-4 shadow-md space-y-3">
+        <div class="flex items-start justify-between gap-2.5">
+          <div class="min-w-0">
+            <div class="inline-flex items-center gap-1 text-[10px] font-extrabold bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-full mb-1">
+              <span>🏫</span>
+              <span>מוקד שירות לאחראית מבנה</span>
+            </div>
+            <h2 id="teacherHeroTitle" class="text-base sm:text-lg font-extrabold leading-tight">קריאות ומעקב תחזוקה</h2>
+            <p id="teacherHeroSub" class="text-xs text-sky-100 mt-1 leading-relaxed">מעקב שקוף בזמן אמת אחר כל קריאות התחזוקה של המוסד שלך</p>
           </div>
+          <button type="button" onclick="openMyInstitutionsModal()" title="הצמדת המוסד שלי לפתיחה ישירה" class="shrink-0 bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl transition flex items-center gap-1">
+            <span>⭐</span>
+            <span id="teacherHeroPinBtnText">המוסד שלי</span>
+          </button>
         </div>
-        <button type="button" onclick="openNewTicketModal()" class="w-full bg-white hover:bg-sky-50 active:scale-[0.99] text-teal-950 font-extrabold text-sm py-3 px-4 rounded-xl shadow-sm flex items-center justify-center gap-2 transition">
+
+        <!-- Live Mini Counters for Pinned Institution(s) -->
+        <div id="teacherHeroCounters" class="hidden grid grid-cols-4 gap-1.5 text-center"></div>
+
+        <button type="button" id="teacherHeroPrimaryBtn" onclick="openPrimaryTeacherNewTicket()" class="w-full bg-white hover:bg-sky-50 active:scale-[0.99] text-teal-950 font-extrabold text-sm py-3 px-4 rounded-xl shadow-sm flex items-center justify-center gap-2 transition">
           <span class="text-xl leading-none text-teal-700">+</span>
-          <span>פתיחת קריאת תחזוקה חדשה</span>
+          <span id="teacherHeroPrimaryBtnLabel">פתיחת קריאת תחזוקה חדשה</span>
         </button>
       </div>
 
-      <div class="bg-white rounded-2xl p-3.5 card-shadow border border-slate-200/80 space-y-2.5">
-        <div class="grid grid-cols-2 gap-2">
+      <!-- My Institution Pinned Bar / Onboarding Strip -->
+      <div id="teacherMyInstBar"></div>
+
+      <!-- Filters Card (Compact when viewing My Institution, full when browsing all) -->
+      <div id="teacherFiltersCard" class="bg-white rounded-2xl p-3.5 card-shadow border border-slate-200/80 space-y-2.5">
+        <div id="teacherRegionTownGrid" class="grid grid-cols-2 gap-2">
           <div>
             <label class="block text-[11px] font-bold text-slate-500 mb-1">סינון לפי אזור:</label>
             <select id="teacherRegionFilter" onchange="onTeacherRegionFilterChange()" class="w-full bg-slate-100 border border-slate-300 text-slate-900 text-xs font-bold rounded-xl px-2.5 py-2 outline-none"></select>
@@ -1482,6 +1499,9 @@ NOTIFY pgrst, 'reload schema';</pre>
         <!-- Dates & Audit Log Strip inside Work Modal -->
         <div id="wmMetaDatesStrip" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
 
+        <!-- Building Manager Updates Strip inside Work Modal -->
+        <div id="wmBuildingUpdatesStrip" class="hidden"></div>
+
         <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2">
           <div id="wmTitleReadonlyRow" class="flex items-start justify-between gap-2">
             <div id="wmTitle" class="font-bold text-sm text-slate-900"></div>
@@ -1575,11 +1595,17 @@ NOTIFY pgrst, 'reload schema';</pre>
           <textarea id="wmNotes" rows="2" placeholder="תאר בקצרה מה בוצע בשטח..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"></textarea>
         </div>
 
-        <!-- WhatsApp Summary Share Button -->
-        <button type="button" onclick="shareActiveTicketWhatsApp()" class="w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition">
-          <span>💬</span>
-          <span>דיווח סטטוס לוואטסאפ (קריאה זו / בחירת כמה קריאות)</span>
-        </button>
+        <!-- Branded Completion Card + WhatsApp Share Row -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button type="button" onclick="openCompletionCardForActiveWorkTicket()" class="w-full bg-gradient-to-l from-teal-800 to-emerald-700 hover:opacity-95 active:scale-[0.99] text-white font-extrabold text-xs py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
+            <span>🖼️</span>
+            <span>כרטיס סגירת עבודה ממותג</span>
+          </button>
+          <button type="button" onclick="shareActiveTicketWhatsApp()" class="w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition">
+            <span>💬</span>
+            <span>דיווח טקסט לוואטסאפ</span>
+          </button>
+        </div>
 
         <div class="flex gap-2 pt-1">
           <button type="button" onclick="saveWorkModal()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-bold py-3 rounded-xl shadow transition">שמור ועדכן</button>
@@ -2060,7 +2086,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 27)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 28)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -2082,11 +2108,17 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
         </div>
 
-        <!-- Home Region Selector (Per Device) -->
-        <div class="pt-2 border-t border-slate-200/80 space-y-1">
+        <!-- Home Region Selector (Per Device - Tech / Manager) -->
+        <div id="menuHomeRegionWrapper" class="pt-2 border-t border-slate-200/80 space-y-1">
           <label for="menuHomeRegionSelect" class="block text-[11px] font-extrabold text-teal-900">🏠 אזור הבית שלי (נפתח אוטומטית בכניסה במכשיר זה):</label>
           <select id="menuHomeRegionSelect" onchange="setHomeRegion(this.value)" class="w-full bg-white border border-teal-200 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 outline-none"></select>
         </div>
+
+        <!-- Pinned Institutions Shortcut (Building Manager) -->
+        <button type="button" id="menuMyInstitutionsBtn" onclick="closeAppMenuModal(); openMyInstitutionsModal();" class="hidden w-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-950 rounded-xl px-3 py-2.5 flex items-center justify-between text-xs font-extrabold transition">
+          <span class="flex items-center gap-2"><span>⭐</span><span>המוסדות המוצמדים שלי (פתיחה ישירה)</span></span>
+          <span id="menuMyInstitutionsBadge" class="bg-sky-700 text-white text-[11px] px-2 py-0.5 rounded-full">0</span>
+        </button>
       </div>
 
       <!-- Field Tools Grid -->
@@ -2312,7 +2344,7 @@ NOTIFY pgrst, 'reload schema';</pre>
       </button>
     </div>
     <div id="bottomBarTeacher" class="hidden max-w-4xl mx-auto grid grid-cols-2 gap-2 px-3 py-2">
-      <button type="button" onclick="openNewTicketModal()" class="bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 active:scale-95 transition">
+      <button type="button" onclick="openPrimaryTeacherNewTicket()" class="bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 active:scale-95 transition">
         <span class="text-base leading-none">+</span>
         <span>פתיחת קריאה חדשה</span>
       </button>
@@ -2323,13 +2355,195 @@ NOTIFY pgrst, 'reload schema';</pre>
     </div>
   </nav>
 
+  <!-- ==================== MODAL: PIN MY INSTITUTIONS (BUILDING MANAGER) ==================== -->
+  <div id="myInstitutionsModal" onclick="if(event.target===this) closeMyInstitutionsModal()" style="z-index: 70;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-xl">⭐</span>
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">הצמדת המוסד שלי</h3>
+            <p class="text-[11px] text-slate-500">בחרי מוסד אחד או יותר — האפליקציה תיפתח עליהם ישירות בכל כניסה</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeMyInstitutionsModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <!-- Selected Pinned Chips -->
+        <div id="miPinnedSummaryBox" class="hidden bg-amber-50/90 border border-amber-200 rounded-2xl p-3 space-y-1.5">
+          <div class="text-[11px] font-extrabold text-amber-950">⭐ מוצמדים כרגע למכשיר זה:</div>
+          <div id="miPinnedChips" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <!-- Filters -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">סינון לפי אזור:</label>
+            <select id="miRegionFilter" onchange="renderMyInstitutionsModalList()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 outline-none"></select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">חיפוש שם מוסד / כתובת / יישוב:</label>
+            <input id="miSearchInput" oninput="debounceUi('miSearch', renderMyInstitutionsModalList, 100)" placeholder="🔍 הקלידי חלק משם המוסד או הרחוב..." class="w-full bg-slate-50 border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between px-0.5">
+          <span class="text-xs font-extrabold text-slate-700">לחצי על מוסד להצמדה / הסרה:</span>
+          <span id="miMatchCount" class="text-[11px] font-bold text-slate-500"></span>
+        </div>
+
+        <div id="miGardensList" class="space-y-1.5 max-h-72 overflow-y-auto pr-0.5"></div>
+      </div>
+
+      <div class="flex gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
+        <button type="button" onclick="closeMyInstitutionsModal()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition">✅ סיום ושמירה</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: BUILDING MANAGER ADD UPDATE / PHOTO TO OPEN TICKET ==================== -->
+  <div id="teacherTicketUpdateModal" onclick="if(event.target===this) closeTeacherTicketUpdateModal()" style="z-index: 72;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="w-10 h-10 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center text-xl">💬</span>
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">הוספת עדכון או תמונה לקריאה</h3>
+            <p class="text-[11px] text-slate-500">העדכון יופיע מיד לצוות השטח בתוך אותה קריאה (ללא פתיחת קריאה כפולה)</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeTeacherTicketUpdateModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <form onsubmit="submitTeacherTicketUpdate(event)" class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span id="ttuTicketId" class="text-[11px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md"></span>
+            <span id="ttuGardenLabel" class="text-xs font-extrabold text-slate-700"></span>
+          </div>
+          <div id="ttuTicketTitle" class="text-sm font-extrabold text-slate-900"></div>
+        </div>
+
+        <!-- Quick Preset Chips (1-Tap) -->
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-1.5">⚡ עדכונים מהירים בלחיצה:</label>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="appendTeacherUpdatePreset('השער פתוח — ניתן להגיע ישירות')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold px-2.5 py-1.5 rounded-lg transition">🚪 השער פתוח להגעה</button>
+            <button type="button" onclick="appendTeacherUpdatePreset('ניתן להגיע היום עד השעה 14:00')" class="bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-bold px-2.5 py-1.5 rounded-lg transition">🕐 הגעה עד 14:00</button>
+            <button type="button" onclick="appendTeacherUpdatePreset('נא לתאם טלפונית לפני הגעה למבנה')" class="bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 text-xs font-bold px-2.5 py-1.5 rounded-lg transition">📞 לתאם לפני הגעה</button>
+            <button type="button" onclick="appendTeacherUpdatePreset('עדכון: התקלה החמירה / מצריכה תשומת לב')" class="bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 text-xs font-bold px-2.5 py-1.5 rounded-lg transition">⚠️ התקלה החמירה</button>
+          </div>
+        </div>
+
+        <div>
+          <label for="ttuNoteInput" class="block text-xs font-bold text-slate-700 mb-1">הערה או פרטים נוספים לצוות:</label>
+          <textarea id="ttuNoteInput" rows="3" placeholder="למשל: הוספתי תמונה מקרוב של הברז, המפתח אצל המזכירה..." class="w-full bg-slate-50 border border-slate-300 focus:border-sky-600 rounded-xl p-3 text-xs sm:text-sm font-semibold text-slate-900 outline-none"></textarea>
+        </div>
+
+        <!-- Optional Additional Photo -->
+        <div class="border border-dashed border-sky-300 rounded-xl p-3 bg-sky-50/40 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-sky-950">📷 צירוף תמונה נוספת (אופציונלי)</span>
+            <button type="button" id="ttuClearPhotoBtn" onclick="clearTeacherUpdatePhoto()" class="hidden text-[11px] font-extrabold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg">✕ הסר תמונה</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="cursor-pointer bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-extrabold py-2 px-2.5 rounded-xl shadow-2xs flex items-center justify-center gap-1.5 transition">
+              <span>📸</span>
+              <span>צלם תמונה</span>
+              <input id="ttuPhotoCameraInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleTeacherUpdatePhotoUpload(event)" />
+            </label>
+            <label class="cursor-pointer bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-extrabold py-2 px-2.5 rounded-xl shadow-2xs flex items-center justify-center gap-1.5 transition">
+              <span>🖼️</span>
+              <span>בחר מגלריה</span>
+              <input id="ttuPhotoGalleryInput" type="file" accept="image/*" class="hidden" onchange="handleTeacherUpdatePhotoUpload(event)" />
+            </label>
+          </div>
+          <div id="ttuPhotoPreview" class="text-center">
+            <span class="text-[11px] text-slate-400">אפשר לצלם מקרוב או לצרף תמונה מהמכשיר</span>
+          </div>
+        </div>
+
+        <div class="flex gap-2 pt-2 border-t border-slate-100">
+          <button type="submit" class="flex-1 bg-sky-700 hover:bg-sky-800 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 rounded-xl shadow transition">📤 שלח עדכון לקריאה</button>
+          <button type="button" onclick="closeTeacherTicketUpdateModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm">ביטול</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: BRANDED SERVICE COMPLETION CARD (PNG FOR WHATSAPP) ==================== -->
+  <div id="completionCardModal" onclick="if(event.target===this) closeCompletionCardModal()" style="z-index: 76;" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-xl rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl max-h-[94vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="w-10 h-10 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center text-xl">🖼️</span>
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">כרטיס סגירת עבודה ממותג</h3>
+            <p class="text-[11px] text-slate-500">תמונה מעוצבת עם לוגו פרח ותמונות לפני/אחרי — מוכנה לשליחה בוואטסאפ</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeCompletionCardModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="mt-3 space-y-3 overflow-y-auto flex-1 pr-0.5">
+        <!-- Customization Controls -->
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+          <div>
+            <label for="ccCustomSummaryInput" class="block text-[11px] font-bold text-slate-600 mb-1">סיכום ביצוע שיופיע בכרטיס (ניתן לדייק לפני שליחה):</label>
+            <input id="ccCustomSummaryInput" oninput="debounceUi('ccRedraw', renderCompletionCardPreview, 220)" placeholder="למשל: הוחלף ברז ניל ונבדקה תקינות — אין נזילה" class="w-full bg-white border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none" />
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-700 pt-0.5">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="ccShowPhotosToggle" type="checkbox" checked onchange="renderCompletionCardPreview()" class="w-4 h-4 accent-teal-700" />
+              <span>📸 כלול תמונות לפני/אחרי</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="ccShowMaterialsToggle" type="checkbox" onchange="renderCompletionCardPreview()" class="w-4 h-4 accent-teal-700" />
+              <span>🔩 כלול חומרים</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Building Manager Contact Strip (auto-pulled from Building File if saved) -->
+        <div id="ccContactStrip" class="hidden bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs"></div>
+
+        <!-- Live High-Res Card Preview -->
+        <div class="bg-slate-100 border border-slate-200 rounded-2xl p-2.5 flex items-center justify-center min-h-[220px] relative">
+          <div id="ccLoadingIndicator" class="text-xs font-extrabold text-teal-800 py-8">⏳ מעצב את הכרטיס...</div>
+          <img id="ccPreviewImg" src="" alt="תצוגה מקדימה של כרטיס העבודה" class="hidden w-full max-h-[46vh] object-contain rounded-xl shadow-md border border-slate-200" />
+          <canvas id="ccRenderCanvas" class="hidden"></canvas>
+        </div>
+
+        <p id="ccShareHintText" class="text-[11px] text-slate-500 text-center font-semibold leading-snug">
+          בנייד: לחיצה על <b>״שתף כרטיס תמונה לוואטסאפ״</b> תפתח ישירות את מסך השיתוף עם התמונה המוכנה.
+        </p>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-2 pt-3 mt-3 border-t border-slate-100 shrink-0">
+        <button type="button" id="ccShareNativeBtn" onclick="shareCompletionCardNative()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-md flex items-center justify-center gap-1.5 transition">
+          <span>📲</span>
+          <span>שתף כרטיס תמונה לוואטסאפ</span>
+        </button>
+        <div class="flex gap-2">
+          <button type="button" id="ccDirectWaBtn" onclick="sendCompletionCardWhatsAppText()" class="flex-1 sm:flex-initial bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs py-3 px-3.5 rounded-xl shadow-xs transition">
+            💬 וואטסאפ לאחראית
+          </button>
+          <button type="button" onclick="downloadCompletionCardPng()" class="bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-3 px-3.5 rounded-xl transition">
+            📥 הורד
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: IMAGE LIGHTBOX ==================== -->
   <div id="imageModal" onclick="this.classList.add('hidden')" class="hidden fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
     <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
   </div>
 
-  <script src="app-core.js?v=perach-split-v27"></script>
-  <script src="app-features.js?v=perach-split-v27"></script>
+  <script src="app-core.js?v=perach-split-v28"></script>
+  <script src="app-features.js?v=perach-split-v28"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">

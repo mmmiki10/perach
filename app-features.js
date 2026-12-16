@@ -1,4 +1,4 @@
-// Perach App Features v27
+// Perach App Features v28
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -1590,6 +1590,405 @@ function matchesTeacherStatusFilter(t) {
   return true;
 }
 
+// ==================== BUILDING MANAGER: MY INSTITUTIONS, STEPPER & UPDATES ====================
+let activeTeacherUpdateTicketId = null;
+let teacherUpdatePhotoDraft = '';
+
+function openPrimaryTeacherNewTicket() {
+  const pinned = getValidMyInstitutions();
+  if (pinned.length === 1) {
+    const g = pinned[0];
+    openNewTicketForGarden(g.id, gardenDisplayTitle(g), g.town, g.region);
+    return;
+  }
+  if (pinned.length > 1) {
+    const g = pinned[0];
+    openNewTicketForGarden(g.id, gardenDisplayTitle(g), g.town, g.region);
+    return;
+  }
+  openNewTicketModal();
+}
+
+function openMyInstitutionsModal() {
+  const regSel = document.getElementById('miRegionFilter');
+  const searchInp = document.getElementById('miSearchInput');
+  if (regSel) {
+    const regions = getAllRegions();
+    regSel.innerHTML = `<option value="ALL">כל האזורים (${regions.length})</option>` +
+      regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
+    regSel.value = 'ALL';
+  }
+  if (searchInp) searchInp.value = '';
+  renderMyInstitutionsModalList();
+  document.getElementById('myInstitutionsModal')?.classList.remove('hidden');
+  setTimeout(() => { if (searchInp) searchInp.focus(); }, 60);
+}
+
+function closeMyInstitutionsModal() {
+  document.getElementById('myInstitutionsModal')?.classList.add('hidden');
+  renderTeacherView();
+  flushPendingSyncIfIdle();
+}
+
+function renderMyInstitutionsModalList() {
+  const summaryBox = document.getElementById('miPinnedSummaryBox');
+  const chipsEl = document.getElementById('miPinnedChips');
+  const listEl = document.getElementById('miGardensList');
+  const countEl = document.getElementById('miMatchCount');
+  if (!listEl) return;
+
+  const pinned = getValidMyInstitutions();
+  if (summaryBox && chipsEl) {
+    if (pinned.length > 0) {
+      summaryBox.classList.remove('hidden');
+      chipsEl.innerHTML = pinned.map(g => `
+        <span class="inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-950 text-xs font-extrabold px-2.5 py-1 rounded-xl shadow-2xs">
+          <span>⭐ ${escapeHtml(gardenDisplayTitle(g))}</span>
+          <button type="button" onclick="togglePinMyInstitution('${escapeAttr(g.id)}')" class="text-amber-700 hover:text-rose-600 font-extrabold" title="הסר הצמדה">✕</button>
+        </span>
+      `).join('');
+    } else {
+      summaryBox.classList.add('hidden');
+    }
+  }
+
+  const regFilter = document.getElementById('miRegionFilter')?.value || 'ALL';
+  const q = (document.getElementById('miSearchInput')?.value || '').trim();
+
+  const filtered = gardensList.filter(g => {
+    if (regFilter !== 'ALL' && g.region !== regFilter) return false;
+    if (q) {
+      const hay = `${g.name || ''} ${gardenDisplayTitle(g)} ${g.address || ''} ${g.town || ''} ${g.region || ''}`;
+      if (!safeMatchesSmartSearch(hay, q)) return false;
+    }
+    return true;
+  }).sort((a, b) => {
+    const pa = isGardenPinnedByTeacher(a.id) ? 1 : 0;
+    const pb = isGardenPinnedByTeacher(b.id) ? 1 : 0;
+    if (pb !== pa) return pb - pa;
+    return gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he');
+  });
+
+  if (countEl) countEl.textContent = `${filtered.length} מוסדות`;
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center text-xs font-bold text-slate-500">לא נמצאו מוסדות תואמים לחיפוש</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(g => {
+    const isPinned = isGardenPinnedByTeacher(g.id);
+    return `
+      <button type="button" onclick="togglePinMyInstitution('${escapeAttr(g.id)}')" class="w-full text-right p-2.5 rounded-xl border-2 transition flex items-center justify-between gap-2 ${isPinned ? 'bg-amber-50 border-amber-400 shadow-xs' : 'bg-white border-slate-200 hover:border-teal-300'}">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-extrabold text-slate-900">🏫 ${escapeHtml(gardenDisplayTitle(g))}</span>
+            ${gardenAddressBadgeHtml(g, g.town)}
+          </div>
+          <div class="text-[10px] font-bold text-slate-500 mt-0.5">🗺️ אזור ${escapeHtml(g.region)} • 📍 ${escapeHtml(g.town || 'כללי')}</div>
+        </div>
+        <span class="shrink-0 px-2.5 py-1 rounded-lg text-xs font-extrabold ${isPinned ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-600'}">
+          ${isPinned ? '⭐ מוצמד' : '☆ הצמד'}
+        </span>
+      </button>
+    `;
+  }).join('');
+}
+
+function buildTeacherTicketProgressStepperHtml(t) {
+  const st = t.status || 'פתוחה';
+  const isWaiting = st === 'ממתין לחלק';
+  const isInProg = st === 'בטיפול';
+  const isDone = st === 'טופלה';
+
+  const step1Done = true;
+  const step2Done = isDone;
+  const step2Active = isInProg || isWaiting;
+  const step3Done = isDone;
+
+  const line12Cls = (step2Active || step2Done)
+    ? (isWaiting ? 'bg-purple-500' : 'bg-teal-600')
+    : 'bg-slate-200';
+  const line23Cls = step3Done ? 'bg-emerald-500' : 'bg-slate-200';
+
+  const step2Label = isWaiting ? 'ממתין לחלק' : 'בטיפול';
+  const step2DotCls = step2Done
+    ? 'bg-emerald-600 text-white border-emerald-600'
+    : (isWaiting
+        ? 'bg-purple-600 text-white border-purple-600 ring-2 ring-purple-200'
+        : (isInProg
+            ? 'bg-amber-500 text-white border-amber-500 ring-2 ring-amber-200'
+            : 'bg-white text-slate-400 border-slate-300'));
+  const step2TextCls = step2Done
+    ? 'text-emerald-800'
+    : (isWaiting ? 'text-purple-900' : (isInProg ? 'text-amber-900' : 'text-slate-400'));
+
+  const step3DotCls = step3Done
+    ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-200'
+    : 'bg-white text-slate-400 border-slate-300';
+  const step3TextCls = step3Done ? 'text-emerald-800' : 'text-slate-400';
+
+  let statusCalloutHtml = '';
+  if (isWaiting) {
+    const missingParts = (Array.isArray(t.materials) ? t.materials : [])
+      .map(m => String(m || '').replace(/^חסר:\s*/, '').trim())
+      .filter(Boolean);
+    const partsDetail = missingParts.length
+      ? ` <span class="font-extrabold">(${escapeHtml(missingParts.join(', '))})</span>`
+      : '';
+    statusCalloutHtml = `
+      <div class="mt-2 bg-purple-50 border border-purple-200/90 text-purple-950 rounded-xl px-2.5 py-2 text-[11px] font-bold flex items-start gap-1.5 leading-snug">
+        <span class="shrink-0">📦</span>
+        <span>הוזמן / נדרש חלק לתיקון${partsDetail} — נעדכן מיד עם הגעתו לביצוע.</span>
+      </div>
+    `;
+  } else if (isInProg) {
+    statusCalloutHtml = `
+      <div class="mt-2 bg-amber-50/90 border border-amber-200 text-amber-950 rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1.5">
+        <span>🔧</span>
+        <span>הקריאה בטיפול פעיל של צוות התחזוקה.</span>
+      </div>
+    `;
+  } else if (isDone) {
+    const meta = getTicketMeta(t.id);
+    const closedStr = (meta && meta.closed_at) ? ` בתאריך ${formatDateOnlyShortHe(meta.closed_at)}` : '';
+    statusCalloutHtml = `
+      <div class="mt-2 bg-emerald-50 border border-emerald-200 text-emerald-950 rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold flex items-center gap-1.5">
+        <span>✅</span>
+        <span>הטיפול הושלם ונסגר בהצלחה${escapeHtml(closedStr)}.</span>
+      </div>
+    `;
+  } else {
+    statusCalloutHtml = `
+      <div class="mt-2 bg-slate-100/90 border border-slate-200 text-slate-700 rounded-xl px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1.5">
+        <span>📋</span>
+        <span>הקריאה התקבלה במערכת ותשובץ לטיפול צוות התחזוקה.</span>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="mt-2.5 pt-2.5 border-t border-slate-200/70">
+      <div class="flex items-center justify-between gap-1 px-1">
+        <!-- Step 1: Opened -->
+        <div class="flex flex-col items-center gap-0.5 shrink-0 min-w-[54px]">
+          <span class="w-6 h-6 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold bg-teal-700 text-white border-teal-700">✓</span>
+          <span class="text-[10px] font-extrabold text-teal-900">נפתחה</span>
+        </div>
+
+        <div class="flex-1 h-1 rounded-full ${line12Cls} -mt-3.5"></div>
+
+        <!-- Step 2: In Progress / Waiting Part -->
+        <div class="flex flex-col items-center gap-0.5 shrink-0 min-w-[64px]">
+          <span class="w-6 h-6 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${step2DotCls}">
+            ${step2Done ? '✓' : (isWaiting ? '📦' : (isInProg ? '🔧' : '2'))}
+          </span>
+          <span class="text-[10px] font-extrabold ${step2TextCls}">${step2Label}</span>
+        </div>
+
+        <div class="flex-1 h-1 rounded-full ${line23Cls} -mt-3.5"></div>
+
+        <!-- Step 3: Done -->
+        <div class="flex flex-col items-center gap-0.5 shrink-0 min-w-[54px]">
+          <span class="w-6 h-6 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${step3DotCls}">
+            ${step3Done ? '✓' : '3'}
+          </span>
+          <span class="text-[10px] font-extrabold ${step3TextCls}">טופלה</span>
+        </div>
+      </div>
+      ${statusCalloutHtml}
+    </div>
+  `;
+}
+
+function openTeacherTicketUpdateModal(ticketId) {
+  const t = tickets.find(x => x.id === ticketId);
+  if (!t) return;
+  activeTeacherUpdateTicketId = ticketId;
+  teacherUpdatePhotoDraft = '';
+
+  const ctx = resolveTicketContext(t);
+  const idEl = document.getElementById('ttuTicketId');
+  const gEl = document.getElementById('ttuGardenLabel');
+  const titleEl = document.getElementById('ttuTicketTitle');
+  const noteInp = document.getElementById('ttuNoteInput');
+
+  if (idEl) idEl.textContent = t.id;
+  if (gEl) gEl.textContent = `🏫 ${ctx.displayName || t.kindergarten}`;
+  if (titleEl) titleEl.textContent = t.title;
+  if (noteInp) noteInp.value = '';
+  clearTeacherUpdatePhoto();
+
+  document.getElementById('teacherTicketUpdateModal')?.classList.remove('hidden');
+  setTimeout(() => { if (noteInp) noteInp.focus(); }, 60);
+}
+
+function closeTeacherTicketUpdateModal() {
+  document.getElementById('teacherTicketUpdateModal')?.classList.add('hidden');
+  activeTeacherUpdateTicketId = null;
+  clearTeacherUpdatePhoto();
+  flushPendingSyncIfIdle();
+}
+
+function appendTeacherUpdatePreset(presetText) {
+  const noteInp = document.getElementById('ttuNoteInput');
+  if (!noteInp) return;
+  const cur = noteInp.value.trim();
+  if (!cur) {
+    noteInp.value = presetText;
+  } else if (!cur.includes(presetText)) {
+    noteInp.value = `${cur}\n${presetText}`;
+  }
+  noteInp.focus();
+}
+
+function handleTeacherUpdatePhotoUpload(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  compressImageFileToDataUrl(file, (compressedDataUrl) => {
+    teacherUpdatePhotoDraft = compressedDataUrl;
+    renderTeacherUpdatePhotoPreview();
+  });
+}
+
+function clearTeacherUpdatePhoto() {
+  teacherUpdatePhotoDraft = '';
+  const cam = document.getElementById('ttuPhotoCameraInput');
+  const gal = document.getElementById('ttuPhotoGalleryInput');
+  if (cam) cam.value = '';
+  if (gal) gal.value = '';
+  renderTeacherUpdatePhotoPreview();
+}
+
+function renderTeacherUpdatePhotoPreview() {
+  const prevEl = document.getElementById('ttuPhotoPreview');
+  const clearBtn = document.getElementById('ttuClearPhotoBtn');
+  if (!prevEl) return;
+  if (teacherUpdatePhotoDraft) {
+    prevEl.innerHTML = `<img onclick="openLightbox('${teacherUpdatePhotoDraft}')" src="${teacherUpdatePhotoDraft}" alt="תמונה נוספת" class="max-h-36 mx-auto object-cover rounded-xl border border-sky-300 shadow-xs cursor-pointer" />`;
+    if (clearBtn) clearBtn.classList.remove('hidden');
+  } else {
+    prevEl.innerHTML = '<span class="text-[11px] text-slate-400">אפשר לצלם מקרוב או לצרף תמונה מהמכשיר</span>';
+    if (clearBtn) clearBtn.classList.add('hidden');
+  }
+}
+
+async function submitTeacherTicketUpdate(e) {
+  e.preventDefault();
+  if (!activeTeacherUpdateTicketId) return;
+  const t = tickets.find(x => x.id === activeTeacherUpdateTicketId);
+  if (!t) return;
+
+  const text = (document.getElementById('ttuNoteInput')?.value || '').trim();
+  const photo = teacherUpdatePhotoDraft || '';
+
+  if (!text && !photo) {
+    alert('נא לכתוב הערה קצרה או לצרף תמונה לפני השליחה.');
+    document.getElementById('ttuNoteInput')?.focus();
+    return;
+  }
+
+  await flushPreviousUndoIfPending();
+  const label = `נוסף עדכון לקריאה: ${t.title}`;
+  const snap = cloneStateSnapshot(label);
+
+  const prevMeta = (ticketMetaMap[t.id] && typeof ticketMetaMap[t.id] === 'object') ? ticketMetaMap[t.id] : {};
+  const prevUpdates = Array.isArray(prevMeta.bm_updates) ? [...prevMeta.bm_updates] : [];
+  prevUpdates.push({
+    id: makeId('bmu'),
+    text,
+    photo,
+    created_at: new Date().toISOString()
+  });
+
+  ticketMetaMap[t.id] = {
+    ...prevMeta,
+    bm_updates: prevUpdates
+  };
+
+  enqueueOfflineOp({
+    type: 'upsert_directory',
+    key: 'ticket_meta',
+    payload: [{ key: 'ticket_meta', value: ticketMetaMap, updated_at: new Date().toISOString() }]
+  });
+
+  closeTeacherTicketUpdateModal();
+  saveLocalCache();
+  renderAll();
+  startUndoWindow(snap, label);
+}
+
+function renderTeacherTicketCardHtml(ot) {
+  const isDone = ot.status === 'טופלה';
+  const matsHtml = (ot.materials && ot.materials.length && ot.status !== 'ממתין לחלק')
+    ? `<div class="flex flex-wrap gap-1 mt-1.5">${ot.materials.map(m => `<span class="text-[11px] ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300 font-extrabold' : 'bg-white text-slate-700 border border-slate-200 font-medium'} px-2 py-0.5 rounded-md">🔩 ${escapeHtml(m)}</span>`).join('')}</div>`
+    : '';
+  const photosHtml = (ot.photo_before || ot.photo_after)
+    ? `<div class="flex gap-2 mt-2 flex-wrap">
+        ${ot.photo_before ? `
+          <div class="text-center">
+            <img onclick="openLightbox('${ot.photo_before}')" src="${ot.photo_before}" class="w-16 h-16 object-cover rounded-xl border border-slate-300 cursor-pointer shadow-2xs" title="תמונת לפני" />
+            <span class="block text-[9px] font-bold text-slate-500 mt-0.5">לפני</span>
+          </div>
+        ` : ''}
+        ${ot.photo_after ? `
+          <div class="text-center">
+            <img onclick="openLightbox('${ot.photo_after}')" src="${ot.photo_after}" class="w-16 h-16 object-cover rounded-xl border-2 border-emerald-500 cursor-pointer shadow-2xs" title="תמונת אחרי" />
+            <span class="block text-[9px] font-extrabold text-emerald-700 mt-0.5">אחרי ✅</span>
+          </div>
+        ` : ''}
+      </div>`
+    : '';
+  const updatesStripHtml = buildBuildingUpdatesStripHtml(ot.id, true);
+
+  return `
+    <div class="rounded-2xl p-3.5 border-2 ${isDone ? 'bg-emerald-50/40 border-emerald-200/90' : (ot.status === 'ממתין לחלק' ? 'bg-purple-50/30 border-purple-200/90' : 'bg-slate-50/90 border-slate-200/90')}">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[11px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200/60 px-1.5 py-0.5 rounded">${escapeHtml(ot.id)}</span>
+          <span class="text-[11px] font-bold text-slate-600">${escapeHtml(ot.category || 'כללי')}</span>
+          ${priorityBadge(ot.priority)}
+        </div>
+        ${statusBadge(ot.status)}
+      </div>
+
+      <div class="flex items-start justify-between gap-1.5 mt-1.5">
+        <p class="text-sm font-extrabold text-slate-900">${escapeHtml(ot.title)}</p>
+        <button type="button" onclick="openTransferTicketModal('${ot.id}')" title="העבר קריאה למוסד אחר" class="shrink-0 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
+      </div>
+
+      ${buildTicketAgeAndAuditHtml(ot)}
+      ${ot.description ? `<p class="text-xs text-slate-600 mt-1">${escapeHtml(ot.description)}</p>` : ''}
+      ${ot.notes ? `<div class="mt-2 text-xs bg-emerald-50 text-emerald-950 p-2.5 rounded-xl border border-emerald-200"><strong>📝 סיכום ביצוע:</strong> ${escapeHtml(ot.notes)}</div>` : ''}
+      ${matsHtml}
+      ${photosHtml}
+      ${updatesStripHtml}
+      ${buildTeacherTicketProgressStepperHtml(ot)}
+
+      <!-- Action Footer for Building Manager -->
+      <div class="flex flex-wrap items-center justify-between gap-2 mt-2.5 pt-2.5 border-t border-slate-200/70">
+        ${ot.assigned_to && ot.assigned_to !== 'לא משויך'
+          ? `<span class="text-[11px] font-bold text-slate-500">👷 צוות מטפל: ${escapeHtml(ot.assigned_to)}</span>`
+          : `<span class="text-[11px] font-bold text-slate-400">מחלקת תחזוקה • עמותת פרח</span>`
+        }
+        <div class="flex items-center gap-1.5">
+          ${!isDone ? `
+            <button type="button" onclick="openTeacherTicketUpdateModal('${escapeAttr(ot.id)}')" class="bg-sky-700 hover:bg-sky-800 active:scale-95 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl shadow-xs flex items-center gap-1 transition">
+              <span>💬</span>
+              <span>הוסף עדכון / תמונה</span>
+            </button>
+          ` : `
+            <button type="button" onclick="openCompletionCardModal('${escapeAttr(ot.id)}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl shadow-xs flex items-center gap-1 transition">
+              <span>🖼️</span>
+              <span>כרטיס סגירה</span>
+            </button>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderTeacherView() {
   const container = document.getElementById('teacherGardensList');
   if (!container) return;
@@ -1650,7 +2049,154 @@ function renderTeacherView() {
     return merged;
   };
 
-  // Deduplicate any synthetic orphan that actually matched a master garden
+  // ==================== DYNAMIC HERO BANNER & PINNED MY-INSTITUTION BAR ====================
+  const pinnedGardens = getValidMyInstitutions();
+  const showOnlyPinned = pinnedGardens.length > 0 && myInstitutions.onlyMine && !hasSearchFilter;
+
+  const heroTitle = document.getElementById('teacherHeroTitle');
+  const heroSub = document.getElementById('teacherHeroSub');
+  const heroPinText = document.getElementById('teacherHeroPinBtnText');
+  const heroCounters = document.getElementById('teacherHeroCounters');
+  const heroPrimaryLbl = document.getElementById('teacherHeroPrimaryBtnLabel');
+  const myInstBar = document.getElementById('teacherMyInstBar');
+  const regTownGrid = document.getElementById('teacherRegionTownGrid');
+
+  if (pinnedGardens.length > 0) {
+    const pinnedTicketsAll = pinnedGardens.flatMap(g => getTicketsForGarden(g));
+    const pOpen = pinnedTicketsAll.filter(t => t.status === 'פתוחה').length;
+    const pInProg = pinnedTicketsAll.filter(t => t.status === 'בטיפול').length;
+    const pWait = pinnedTicketsAll.filter(t => t.status === 'ממתין לחלק').length;
+    const pDone = pinnedTicketsAll.filter(t => t.status === 'טופלה').length;
+
+    if (pinnedGardens.length === 1) {
+      const pg = pinnedGardens[0];
+      const pName = gardenDisplayTitle(pg);
+      if (heroTitle) heroTitle.textContent = `🏫 ${pName}`;
+      if (heroSub) heroSub.textContent = `📍 ${formatGardenAddressInline(pg, pg.town)} • מעקב חי אחר הקריאות שלך`;
+      if (heroPrimaryLbl) heroPrimaryLbl.textContent = `דווח תקלה ב${pName}`;
+      if (heroPinText) heroPinText.textContent = 'החלף מוסד';
+    } else {
+      if (heroTitle) heroTitle.textContent = `🏫 המוסדות שלי (${pinnedGardens.length})`;
+      if (heroSub) heroSub.textContent = pinnedGardens.map(g => gardenDisplayTitle(g)).join(' • ');
+      if (heroPrimaryLbl) heroPrimaryLbl.textContent = 'פתיחת קריאת תחזוקה חדשה';
+      if (heroPinText) heroPinText.textContent = 'נהל מוסדות';
+    }
+
+    if (heroCounters) {
+      heroCounters.classList.remove('hidden');
+      heroCounters.innerHTML = `
+        <button type="button" onclick="setTeacherStatusFilter('open')" class="bg-white/12 hover:bg-white/20 border border-white/15 rounded-xl py-1.5 px-1 transition">
+          <div class="text-base font-extrabold leading-tight">${pOpen}</div>
+          <div class="text-[10px] text-sky-100 font-bold">⏳ פתוחות</div>
+        </button>
+        <button type="button" onclick="setTeacherStatusFilter('inprog')" class="bg-white/12 hover:bg-white/20 border border-white/15 rounded-xl py-1.5 px-1 transition">
+          <div class="text-base font-extrabold leading-tight text-amber-300">${pInProg}</div>
+          <div class="text-[10px] text-sky-100 font-bold">🔧 בטיפול</div>
+        </button>
+        <button type="button" onclick="setTeacherStatusFilter('waiting')" class="bg-white/12 hover:bg-white/20 border border-white/15 rounded-xl py-1.5 px-1 transition">
+          <div class="text-base font-extrabold leading-tight text-purple-200">${pWait}</div>
+          <div class="text-[10px] text-sky-100 font-bold">📦 לחלק</div>
+        </button>
+        <button type="button" onclick="setTeacherStatusFilter('done')" class="bg-white/12 hover:bg-white/20 border border-white/15 rounded-xl py-1.5 px-1 transition">
+          <div class="text-base font-extrabold leading-tight text-emerald-300">${pDone}</div>
+          <div class="text-[10px] text-sky-100 font-bold">✅ טופלו</div>
+        </button>
+      `;
+    }
+
+    if (myInstBar) {
+      const labelTxt = pinnedGardens.length === 1
+        ? gardenDisplayTitle(pinnedGardens[0])
+        : `${pinnedGardens.length} מוסדות מוצמדים`;
+      myInstBar.innerHTML = `
+        <div class="bg-amber-50/90 border border-amber-300 rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-1.5 font-extrabold text-amber-950 min-w-0">
+            <span>⭐</span>
+            <span class="truncate">${escapeHtml(labelTxt)}</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <div class="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-amber-300 font-extrabold">
+              <button type="button" onclick="setTeacherOnlyMine(true)" class="px-2.5 py-1 rounded-md text-[11px] transition ${myInstitutions.onlyMine ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}">⭐ רק שלי</button>
+              <button type="button" onclick="setTeacherOnlyMine(false)" class="px-2.5 py-1 rounded-md text-[11px] transition ${!myInstitutions.onlyMine ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}">🌍 כל המוסדות</button>
+            </div>
+            <button type="button" onclick="openMyInstitutionsModal()" title="ערוך מוסדות מוצמדים" class="bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold px-2 py-1.5 rounded-lg transition">⚙️</button>
+          </div>
+        </div>
+      `;
+    }
+  } else {
+    if (heroTitle) heroTitle.textContent = 'קריאות ומעקב תחזוקה';
+    if (heroSub) heroSub.textContent = 'לחצי על אזור ← יישוב ← מוסד לצפייה בקריאות, או הצמידי את המוסד שלך לפתיחה ישירה';
+    if (heroPrimaryLbl) heroPrimaryLbl.textContent = 'פתיחת קריאת תחזוקה חדשה';
+    if (heroPinText) heroPinText.textContent = 'הצמד מוסד';
+    if (heroCounters) heroCounters.classList.add('hidden');
+
+    if (myInstBar) {
+      myInstBar.innerHTML = `
+        <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs">
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-amber-950">⭐ עובדת במוסד קבוע?</div>
+            <div class="text-[11px] font-semibold text-amber-900 leading-snug">הצמידי אותו פעם אחת — ומהכניסה הבאה תראי את כל הקריאות שלך מיד בפתיחה!</div>
+          </div>
+          <button type="button" onclick="openMyInstitutionsModal()" class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 text-xs font-extrabold px-3 py-2 rounded-xl shadow-xs transition">
+            ⭐ הצמד מוסד
+          </button>
+        </div>
+      `;
+    }
+  }
+
+  if (regTownGrid) {
+    regTownGrid.classList.toggle('hidden', showOnlyPinned);
+  }
+
+  // ==================== DIRECT EXPANDED VIEW FOR PINNED INSTITUTION(S) ====================
+  if (showOnlyPinned) {
+    let html = '';
+    pinnedGardens.forEach(g => {
+      const label = gardenDisplayTitle(g);
+      const gAllTickets = getTicketsForGarden(g);
+      const gTickets = sortTicketsByMode(gAllTickets.filter(matchesTeacherStatusFilter), 'priority_desc');
+      const activeCount = gTickets.filter(t => t.status !== 'טופלה').length;
+      const doneCount = gTickets.filter(t => t.status === 'טופלה').length;
+
+      html += `
+        <div class="bg-white rounded-2xl p-3.5 space-y-3 card-shadow border-2 border-teal-700/25">
+          <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-base font-extrabold text-slate-900">🏫 ${escapeHtml(label)}</span>
+                ${gardenAddressBadgeHtml(g, g.town)}
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap mt-1">
+                ${activeCount > 0 ? `<span class="text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-full">${activeCount} פעילות</span>` : ''}
+                ${doneCount > 0 ? `<span class="text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">✅ ${doneCount} סגורות</span>` : ''}
+                ${(activeCount === 0 && doneCount === 0) ? `<span class="text-[11px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">אין קריאות בסינון זה</span>` : ''}
+              </div>
+            </div>
+            <button type="button" onclick="openNewTicketForGarden('${escapeAttr(g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town)}', '${escapeAttr(g.region)}')" class="shrink-0 bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-sm flex items-center gap-1 transition">
+              <span class="text-base leading-none">+</span>
+              <span>קריאה</span>
+            </button>
+          </div>
+
+          ${gTickets.length > 0
+            ? `<div class="space-y-2.5">${gTickets.map(renderTeacherTicketCardHtml).join('')}</div>`
+            : `<div class="bg-slate-50 rounded-xl p-5 text-center space-y-2 border border-slate-200/70">
+                 <div class="text-2xl">✨</div>
+                 <div class="text-xs font-extrabold text-slate-700">${teacherStatusFilter === 'all' ? 'אין כרגע קריאות במוסד זה — הכל תקין!' : 'אין קריאות בסטטוס שנבחר במוסד זה'}</div>
+                 ${teacherStatusFilter !== 'all' ? `<button type="button" onclick="setTeacherStatusFilter('all')" class="text-xs font-extrabold text-teal-700 hover:underline">הצג את כל הקריאות (כולל סגורות)</button>` : ''}
+               </div>`
+          }
+        </div>
+      `;
+    });
+
+    container.innerHTML = html;
+    return;
+  }
+
+  // ==================== STANDARD FULL BROWSE / SEARCH VIEW ====================
   const coveredLabelKeys = new Set();
   gardensList.forEach(g => {
     coveredLabelKeys.add(gardenTicketKey(g));
@@ -1674,7 +2220,6 @@ function renderTeacherView() {
     const gAllTickets = getTicketsForGarden(g);
     const gStatusTickets = gAllTickets.filter(matchesTeacherStatusFilter);
 
-    // If a specific status filter (not 'all') is active, show only institutions that have matching tickets
     if (teacherStatusFilter !== 'all' && gStatusTickets.length === 0) return false;
 
     if (q) {
@@ -1690,7 +2235,7 @@ function renderTeacherView() {
       <div class="bg-white rounded-2xl p-6 text-center card-shadow border border-slate-200/80 space-y-3">
         <div class="text-3xl">🏫</div>
         <div class="text-sm font-extrabold text-slate-800">לא נמצאו מוסדות או קריאות בסינון זה</div>
-        <button type="button" onclick="openNewTicketModal()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm">
+        <button type="button" onclick="openPrimaryTeacherNewTicket()" class="bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-sm">
           + פתיחת קריאת תחזוקה חדשה
         </button>
       </div>
@@ -1698,7 +2243,7 @@ function renderTeacherView() {
     return;
   }
 
-  // Group by Region -> Town -> Institutions (all collapsed by default, click to expand)
+  // Group by Region -> Town -> Institutions (collapsed by default, click to expand)
   const regionMap = new Map();
   matchingGardens.forEach(g => {
     const reg = g.region || 'כללי';
@@ -1782,6 +2327,9 @@ function renderTeacherView() {
         if (!tCollapsed) {
           tNode.gardens
             .sort((a, b) => {
+              const pa = isGardenPinnedByTeacher(a.g.id) ? 1 : 0;
+              const pb = isGardenPinnedByTeacher(b.g.id) ? 1 : 0;
+              if (pb !== pa) return pb - pa;
               if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount;
               if (b.tickets.length !== a.tickets.length) return b.tickets.length - a.tickets.length;
               return gardenDisplayTitle(a.g).localeCompare(gardenDisplayTitle(b.g), 'he');
@@ -1791,9 +2339,10 @@ function renderTeacherView() {
               const gardenCollapseKey = townKey + '::' + g.id;
               const gCollapsed = hasSearchFilter ? false : isGardenCollapsed(gardenCollapseKey);
               const sortedTickets = sortTicketsByMode(gTickets, 'priority_desc');
+              const isPinned = !g._isSynthetic && isGardenPinnedByTeacher(g.id);
 
               html += `
-                <div class="bg-white rounded-2xl ${gCollapsed ? 'p-3' : 'p-3.5 space-y-2.5'} card-shadow border border-slate-200/90">
+                <div class="bg-white rounded-2xl ${gCollapsed ? 'p-3' : 'p-3.5 space-y-2.5'} card-shadow border ${isPinned ? 'border-2 border-amber-400' : 'border-slate-200/90'}">
                   <div onclick="toggleGardenCollapse('${escapeAttr(gardenCollapseKey)}')" class="flex items-center justify-between gap-2 cursor-pointer select-none ${gCollapsed ? '' : 'pb-2.5 border-b border-slate-100'}">
                     <div class="min-w-0">
                       <div class="flex items-center gap-1.5 flex-wrap">
@@ -1817,6 +2366,9 @@ function renderTeacherView() {
                     </div>
 
                     <div class="flex items-center gap-1.5 shrink-0">
+                      ${!g._isSynthetic ? `
+                        <button type="button" onclick="event.stopPropagation(); togglePinMyInstitution('${escapeAttr(g.id)}')" title="${isPinned ? 'הסר הצמדה מהמוסד שלי' : 'הצמד כמוסד שלי לפתיחה ישירה'}" class="w-8 h-8 rounded-xl border text-sm flex items-center justify-center transition ${isPinned ? 'bg-amber-400 border-amber-500 text-slate-950 shadow-xs' : 'bg-slate-50 hover:bg-amber-50 border-slate-200 text-slate-500'}">${isPinned ? '⭐' : '☆'}</button>
+                      ` : ''}
                       <button type="button" onclick="event.stopPropagation(); openNewTicketForGarden('${escapeAttr(g._isSynthetic ? '' : g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town)}', '${escapeAttr(g.region)}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-sm flex items-center gap-1 transition">
                         <span class="text-base leading-none">+</span>
                         <span>קריאה</span>
@@ -1829,44 +2381,8 @@ function renderTeacherView() {
               if (!gCollapsed) {
                 if (sortedTickets.length > 0) {
                   html += `
-                    <div class="space-y-2">
-                      ${sortedTickets.map(ot => {
-                        const isDone = ot.status === 'טופלה';
-                        const matsHtml = (ot.materials && ot.materials.length)
-                          ? `<div class="flex flex-wrap gap-1 mt-1.5">${ot.materials.map(m => `<span class="text-[11px] ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300 font-extrabold' : 'bg-white text-slate-700 border border-slate-200 font-medium'} px-2 py-0.5 rounded-md">🔩 ${escapeHtml(m)}</span>`).join('')}</div>`
-                          : '';
-                        const photosHtml = (ot.photo_before || ot.photo_after)
-                          ? `<div class="flex gap-2 mt-2">
-                              ${ot.photo_before ? `<img onclick="openLightbox('${ot.photo_before}')" src="${ot.photo_before}" class="w-12 h-12 object-cover rounded-lg border border-slate-300 cursor-pointer" title="תמונת לפני" />` : ''}
-                              ${ot.photo_after ? `<img onclick="openLightbox('${ot.photo_after}')" src="${ot.photo_after}" class="w-12 h-12 object-cover rounded-lg border-2 border-emerald-500 cursor-pointer" title="תמונת אחרי" />` : ''}
-                            </div>`
-                          : '';
-
-                        return `
-                          <div class="rounded-xl p-3 border ${isDone ? 'bg-emerald-50/40 border-emerald-200/80' : 'bg-slate-50/90 border-slate-200/90'}">
-                            <div class="flex items-start justify-between gap-2">
-                              <div class="flex items-center gap-1.5 flex-wrap">
-                                <span class="text-[11px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200/60 px-1.5 py-0.5 rounded">${escapeHtml(ot.id)}</span>
-                                <span class="text-[11px] font-bold text-slate-600">${escapeHtml(ot.category || 'כללי')}</span>
-                                ${priorityBadge(ot.priority)}
-                              </div>
-                              ${statusBadge(ot.status)}
-                            </div>
-
-                            <div class="flex items-start justify-between gap-1.5 mt-1.5">
-                              <p class="text-sm font-extrabold text-slate-900">${escapeHtml(ot.title)}</p>
-                              <button type="button" onclick="openTransferTicketModal('${ot.id}')" title="העבר קריאה למוסד אחר" class="shrink-0 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded-lg transition">🔄 מוסד</button>
-                            </div>
-
-                            ${buildTicketAgeAndAuditHtml(ot)}
-                            ${ot.description ? `<p class="text-xs text-slate-600 mt-1">${escapeHtml(ot.description)}</p>` : ''}
-                            ${ot.notes ? `<div class="mt-1.5 text-[11px] bg-emerald-50 text-emerald-900 p-2 rounded-lg border border-emerald-200"><strong>סיכום ביצוע:</strong> ${escapeHtml(ot.notes)}</div>` : ''}
-                            ${matsHtml}
-                            ${photosHtml}
-                            ${ot.assigned_to && ot.assigned_to !== 'לא משויך' ? `<div class="text-[11px] font-bold text-slate-500 mt-1.5">👷 איש צוות: ${escapeHtml(ot.assigned_to)}</div>` : ''}
-                          </div>
-                        `;
-                      }).join('')}
+                    <div class="space-y-2.5">
+                      ${sortedTickets.map(renderTeacherTicketCardHtml).join('')}
                     </div>
                   `;
                 } else {
@@ -1890,6 +2406,617 @@ function renderTeacherView() {
   });
 
   container.innerHTML = html;
+}
+
+// ==================== BRANDED SERVICE COMPLETION CARD (HIGH-RES PNG FOR WHATSAPP) ====================
+let activeCompletionCardTicket = null;
+let completionCardBlobCache = null;
+let completionCardDataUrlCache = '';
+let _ccRenderSeq = 0;
+
+function openCompletionCardForActiveWorkTicket() {
+  const t = tickets.find(x => String(x.id) === String(activeWorkTicketId));
+  if (!t) return;
+  const editedTitle = isManagerMode()
+    ? ((document.getElementById('wmTitleInput')?.value || '').trim() || t.title)
+    : t.title;
+  const assignedEl = document.getElementById('wmAssignedSelect');
+  const notesEl = document.getElementById('wmNotes');
+  const draftTicket = {
+    ...t,
+    title: editedTitle,
+    status: workDraftStatus,
+    assigned_to: (assignedEl && assignedEl.value) ? assignedEl.value : t.assigned_to,
+    materials: workDraftMaterials,
+    photo_before: workDraftBefore,
+    photo_after: workDraftAfter,
+    notes: notesEl ? notesEl.value.trim() : (t.notes || '')
+  };
+  openCompletionCardModal(t.id, draftTicket);
+}
+
+function openCompletionCardModal(ticketId, draftOverride = null) {
+  const baseTicket = draftOverride || tickets.find(x => String(x.id) === String(ticketId));
+  if (!baseTicket) return;
+  activeCompletionCardTicket = { ...baseTicket };
+  completionCardBlobCache = null;
+  completionCardDataUrlCache = '';
+
+  const ctx = resolveTicketContext(activeCompletionCardTicket);
+  const summaryInp = document.getElementById('ccCustomSummaryInput');
+  const showPhotosCb = document.getElementById('ccShowPhotosToggle');
+  const showMatsCb = document.getElementById('ccShowMaterialsToggle');
+  const contactStrip = document.getElementById('ccContactStrip');
+  const directWaBtn = document.getElementById('ccDirectWaBtn');
+
+  if (summaryInp) {
+    summaryInp.value = (activeCompletionCardTicket.notes || '').trim() || (
+      activeCompletionCardTicket.status === 'טופלה'
+        ? 'התקלה טופלה ונבדקה תקינות מלאה במקום.'
+        : ''
+    );
+  }
+  const hasAnyPhoto = Boolean(activeCompletionCardTicket.photo_before || activeCompletionCardTicket.photo_after);
+  if (showPhotosCb) {
+    showPhotosCb.checked = hasAnyPhoto;
+    showPhotosCb.disabled = !hasAnyPhoto;
+  }
+  const hasMats = Array.isArray(activeCompletionCardTicket.materials) && activeCompletionCardTicket.materials.length > 0;
+  if (showMatsCb) {
+    showMatsCb.checked = false;
+    showMatsCb.disabled = !hasMats;
+  }
+
+  const g = ctx.garden;
+  const contactPhone = (g && g.contact_phone) ? String(g.contact_phone).trim() : '';
+  const contactName = (g && g.contact_name) ? String(g.contact_name).trim() : '';
+
+  if (contactStrip) {
+    if (contactPhone || contactName) {
+      contactStrip.classList.remove('hidden');
+      contactStrip.innerHTML = `
+        <div class="font-extrabold text-amber-950">👤 אחראית מבנה (מתיק המבנה): ${escapeHtml(contactName || 'איש קשר')}${contactPhone ? ` • <span dir="ltr">${escapeHtml(contactPhone)}</span>` : ''}</div>
+      `;
+    } else {
+      contactStrip.classList.add('hidden');
+    }
+  }
+  if (directWaBtn) {
+    directWaBtn.textContent = contactPhone
+      ? `💬 וואטסאפ ל${contactName || 'אחראית'}`
+      : '💬 שלח טקסט לוואטסאפ';
+  }
+
+  document.getElementById('completionCardModal')?.classList.remove('hidden');
+  renderCompletionCardPreview();
+}
+
+function closeCompletionCardModal() {
+  document.getElementById('completionCardModal')?.classList.add('hidden');
+  activeCompletionCardTicket = null;
+  flushPendingSyncIfIdle();
+}
+
+async function loadImageSafeForCanvas(src) {
+  if (!src) return null;
+  const str = String(src).trim();
+  if (!str) return null;
+
+  const loadFromUrl = (url, useCors = false) => new Promise((resolve) => {
+    const img = new Image();
+    if (useCors) img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+
+  if (str.startsWith('data:image/')) {
+    return await loadFromUrl(str, false);
+  }
+
+  // Try fetch -> blob -> ObjectURL first (most reliable for keeping canvas untainted!)
+  try {
+    const resp = await fetch(str, { mode: 'cors', cache: 'force-cache' });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const img = await loadFromUrl(objUrl, false);
+      if (img) {
+        img._objectUrlToRevoke = objUrl;
+        return img;
+      }
+      URL.revokeObjectURL(objUrl);
+    }
+  } catch (e) {}
+
+  return await loadFromUrl(str, true);
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawImageCoverRounded(ctx, img, x, y, w, h, radius) {
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, w, h, radius);
+  ctx.clip();
+  const imgRatio = img.width / img.height;
+  const boxRatio = w / h;
+  let drawW, drawH, offsetX, offsetY;
+  if (imgRatio > boxRatio) {
+    drawH = h;
+    drawW = h * imgRatio;
+    offsetX = x - (drawW - w) / 2;
+    offsetY = y;
+  } else {
+    drawW = w;
+    drawH = w / imgRatio;
+    offsetX = x;
+    offsetY = y - (drawH - h) / 2;
+  }
+  ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+  ctx.restore();
+}
+
+function wrapCanvasTextLines(ctx, text, maxWidth, maxLines = 4) {
+  const clean = String(text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const candidate = current ? `${current} ${words[i]}` : words[i];
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = words[i];
+      if (lines.length >= maxLines - 1) {
+        const rest = [current, ...words.slice(i + 1)].join(' ');
+        let trimmed = rest;
+        while (trimmed.length > 4 && ctx.measureText(trimmed + '...').width > maxWidth) {
+          trimmed = trimmed.slice(0, -1);
+        }
+        lines.push(trimmed.length < rest.length ? trimmed + '...' : trimmed);
+        current = '';
+        break;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+async function renderCompletionCardPreview() {
+  if (!activeCompletionCardTicket) return;
+  const seq = ++_ccRenderSeq;
+
+  const loadingEl = document.getElementById('ccLoadingIndicator');
+  const previewImg = document.getElementById('ccPreviewImg');
+  const canvas = document.getElementById('ccRenderCanvas');
+  if (!canvas) return;
+
+  if (loadingEl) loadingEl.classList.remove('hidden');
+  if (previewImg) previewImg.classList.add('hidden');
+
+  const t = activeCompletionCardTicket;
+  const ctxInfo = resolveTicketContext(t);
+  const meta = getTicketMeta(t.id);
+  const customSummary = (document.getElementById('ccCustomSummaryInput')?.value || '').trim();
+  const includePhotos = Boolean(document.getElementById('ccShowPhotosToggle')?.checked);
+  const includeMats = Boolean(document.getElementById('ccShowMaterialsToggle')?.checked);
+
+  const [logoImg, beforeImg, afterImg] = await Promise.all([
+    loadImageSafeForCanvas('https://mmmiki10.github.io/perach/icon-512.png'),
+    (includePhotos && t.photo_before) ? loadImageSafeForCanvas(t.photo_before) : Promise.resolve(null),
+    (includePhotos && t.photo_after) ? loadImageSafeForCanvas(t.photo_after) : Promise.resolve(null)
+  ]);
+
+  if (seq !== _ccRenderSeq) {
+    [logoImg, beforeImg, afterImg].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+    return;
+  }
+
+  const W = 1080;
+  const PAD = 52;
+  const INNER_W = W - PAD * 2;
+
+  // Measure text heights first using scratch context
+  const measureCtx = canvas.getContext('2d');
+  measureCtx.direction = 'rtl';
+
+  measureCtx.font = '800 38px Heebo, Arial, sans-serif';
+  const titleLines = wrapCanvasTextLines(measureCtx, t.title || 'קריאת תחזוקה', INNER_W - 64, 3);
+
+  measureCtx.font = '600 28px Heebo, Arial, sans-serif';
+  const summaryLines = customSummary ? wrapCanvasTextLines(measureCtx, customSummary, INNER_W - 76, 4) : [];
+
+  const cleanMats = (includeMats && Array.isArray(t.materials))
+    ? t.materials.map(m => String(m || '').replace(/^חסר:\s*/, '').trim()).filter(Boolean)
+    : [];
+  measureCtx.font = '700 24px Heebo, Arial, sans-serif';
+  const matsLines = cleanMats.length ? wrapCanvasTextLines(measureCtx, cleanMats.join(' • '), INNER_W - 76, 3) : [];
+
+  const hasBefore = Boolean(beforeImg);
+  const hasAfter = Boolean(afterImg);
+  const hasAnyPhoto = hasBefore || hasAfter;
+  const photoBlockH = hasAnyPhoto ? (hasBefore && hasAfter ? 420 : 480) : 0;
+
+  const headerH = 210;
+  const instCardH = 148;
+  const faultCardH = 92 + (titleLines.length * 50);
+  const summaryCardH = summaryLines.length ? (84 + summaryLines.length * 40) : 0;
+  const matsCardH = matsLines.length ? (74 + matsLines.length * 36) : 0;
+  const footerH = 88;
+
+  let totalH = headerH + 34 + instCardH + 24 + faultCardH + 24;
+  if (hasAnyPhoto) totalH += photoBlockH + 26;
+  if (summaryCardH) totalH += summaryCardH + 24;
+  if (matsCardH) totalH += matsCardH + 24;
+  totalH += footerH + 24;
+
+  canvas.width = W;
+  canvas.height = totalH;
+  const c = canvas.getContext('2d');
+  c.direction = 'rtl';
+  c.textBaseline = 'top';
+
+  // Background
+  c.fillStyle = '#f1f5f9';
+  c.fillRect(0, 0, W, totalH);
+
+  // Top Gradient Header
+  const grad = c.createLinearGradient(W, 0, 0, headerH);
+  grad.addColorStop(0, '#0f766e');
+  grad.addColorStop(0.55, '#0d9488');
+  grad.addColorStop(1, '#047857');
+  c.fillStyle = grad;
+  c.fillRect(0, 0, W, headerH);
+
+  // Subtle decorative accent stripe under header
+  c.fillStyle = '#f59e0b';
+  c.fillRect(0, headerH - 6, W, 6);
+
+  // Logo White Badge (Top Right)
+  const logoBoxSize = 118;
+  const logoX = W - PAD - logoBoxSize;
+  const logoY = 44;
+  c.fillStyle = '#ffffff';
+  drawRoundedRectPath(c, logoX, logoY, logoBoxSize, logoBoxSize, 26);
+  c.fill();
+  if (logoImg) {
+    c.save();
+    drawRoundedRectPath(c, logoX + 10, logoY + 10, logoBoxSize - 20, logoBoxSize - 20, 18);
+    c.clip();
+    c.drawImage(logoImg, logoX + 10, logoY + 10, logoBoxSize - 20, logoBoxSize - 20);
+    c.restore();
+  } else {
+    c.fillStyle = '#0f766e';
+    c.font = '800 54px Heebo, Arial, sans-serif';
+    c.textAlign = 'center';
+    c.fillText('🛠️', logoX + logoBoxSize / 2, logoY + 32);
+  }
+
+  // Header Brand Text (Right-aligned next to logo)
+  const textRightX = logoX - 28;
+  c.textAlign = 'right';
+  c.fillStyle = '#fde68a';
+  c.font = '800 24px Heebo, Arial, sans-serif';
+  c.fillText('עמותת פרח • מחלקת תחזוקה ותפעול', textRightX, 50);
+
+  c.fillStyle = '#ffffff';
+  c.font = '800 44px Heebo, Arial, sans-serif';
+  const hdrTitle = t.status === 'טופלה' ? 'אישור ביצוע וסגירת עבודה' : 'עדכון סטטוס קריאת תחזוקה';
+  c.fillText(hdrTitle, textRightX, 88);
+
+  const dateRef = (t.status === 'טופלה' && meta && meta.closed_at) ? meta.closed_at : (t.created_at || new Date().toISOString());
+  const dateLabel = formatDateOnlyShortHe(dateRef) || new Date().toLocaleDateString('he-IL');
+  c.fillStyle = 'rgba(255,255,255,0.88)';
+  c.font = '600 23px Heebo, Arial, sans-serif';
+  c.fillText(`מזהה קריאה: ${t.id}   •   תאריך: ${dateLabel}`, textRightX, 148);
+
+  // Status Pill (Top Left inside Header)
+  const stConfig = {
+    'טופלה': { text: '✓ טופלה והושלמה', bg: '#10b981', fg: '#ffffff' },
+    'בטיפול': { text: 'בטיפול בשטח', bg: '#f59e0b', fg: '#0f172a' },
+    'ממתין לחלק': { text: 'ממתין לחלק', bg: '#7c3aed', fg: '#ffffff' },
+    'פתוחה': { text: 'קריאה פתוחה', bg: '#e2e8f0', fg: '#0f172a' }
+  }[t.status] || { text: t.status || 'עדכון', bg: '#10b981', fg: '#ffffff' };
+
+  c.font = '800 24px Heebo, Arial, sans-serif';
+  const pillTextW = c.measureText(stConfig.text).width;
+  const pillW = pillTextW + 44;
+  const pillH = 50;
+  c.fillStyle = stConfig.bg;
+  drawRoundedRectPath(c, PAD, 76, pillW, pillH, 25);
+  c.fill();
+  c.fillStyle = stConfig.fg;
+  c.textAlign = 'center';
+  c.fillText(stConfig.text, PAD + pillW / 2, 88);
+
+  let y = headerH + 34;
+
+  // 1. Institution Card
+  c.fillStyle = '#ffffff';
+  drawRoundedRectPath(c, PAD, y, INNER_W, instCardH, 24);
+  c.fill();
+  c.strokeStyle = '#cbd5e1';
+  c.lineWidth = 2;
+  c.stroke();
+
+  // Accent bar on right edge
+  c.fillStyle = '#0f766e';
+  drawRoundedRectPath(c, W - PAD - 12, y + 20, 12, instCardH - 40, 6);
+  c.fill();
+
+  c.textAlign = 'right';
+  c.fillStyle = '#0f766e';
+  c.font = '800 22px Heebo, Arial, sans-serif';
+  c.fillText('המוסד המטופל', W - PAD - 34, y + 24);
+
+  c.fillStyle = '#0f172a';
+  c.font = '800 36px Heebo, Arial, sans-serif';
+  c.fillText(ctxInfo.displayName || t.kindergarten || 'מוסד עמותת פרח', W - PAD - 34, y + 58);
+
+  c.fillStyle = '#475569';
+  c.font = '600 24px Heebo, Arial, sans-serif';
+  const addrLine = `${formatGardenAddressInline(ctxInfo.garden, ctxInfo.town, ctxInfo.address)}${ctxInfo.region ? '  •  אזור ' + ctxInfo.region : ''}`;
+  c.fillText(addrLine, W - PAD - 34, y + 106);
+
+  y += instCardH + 24;
+
+  // 2. Fault Card
+  c.fillStyle = '#ffffff';
+  drawRoundedRectPath(c, PAD, y, INNER_W, faultCardH, 24);
+  c.fill();
+  c.strokeStyle = '#e2e8f0';
+  c.lineWidth = 2;
+  c.stroke();
+
+  // Category Pill on Top Right of Fault Card
+  const catText = `${t.category || 'כללי'}`;
+  c.font = '800 22px Heebo, Arial, sans-serif';
+  const catW = c.measureText(catText).width + 34;
+  c.fillStyle = '#f0fdfa';
+  drawRoundedRectPath(c, W - PAD - 32 - catW, y + 22, catW, 38, 12);
+  c.fill();
+  c.strokeStyle = '#99f6e4';
+  c.lineWidth = 1.5;
+  c.stroke();
+  c.fillStyle = '#0f766e';
+  c.textAlign = 'center';
+  c.fillText(catText, W - PAD - 32 - catW / 2, y + 29);
+
+  c.textAlign = 'right';
+  c.fillStyle = '#0f172a';
+  c.font = '800 38px Heebo, Arial, sans-serif';
+  titleLines.forEach((line, idx) => {
+    c.fillText(line, W - PAD - 32, y + 76 + idx * 50);
+  });
+
+  y += faultCardH + 24;
+
+  // 3. Before / After Photos Showcase
+  if (hasAnyPhoto) {
+    if (hasBefore && hasAfter) {
+      const gap = 24;
+      const boxW = (INNER_W - gap) / 2;
+      const boxH = photoBlockH;
+      const rightX = PAD + boxW + gap; // RTL: Before on Right, After on Left!
+      const leftX = PAD;
+
+      // Before Photo (Right)
+      c.fillStyle = '#ffffff';
+      drawRoundedRectPath(c, rightX, y, boxW, boxH, 24);
+      c.fill();
+      drawImageCoverRounded(c, beforeImg, rightX + 10, y + 54, boxW - 20, boxH - 64, 18);
+      c.strokeStyle = '#cbd5e1';
+      c.lineWidth = 2;
+      drawRoundedRectPath(c, rightX, y, boxW, boxH, 24);
+      c.stroke();
+
+      c.fillStyle = '#334155';
+      c.font = '800 24px Heebo, Arial, sans-serif';
+      c.textAlign = 'center';
+      c.fillText('לפני התיקון', rightX + boxW / 2, y + 16);
+
+      // After Photo (Left)
+      c.fillStyle = '#ecfdf5';
+      drawRoundedRectPath(c, leftX, y, boxW, boxH, 24);
+      c.fill();
+      drawImageCoverRounded(c, afterImg, leftX + 10, y + 54, boxW - 20, boxH - 64, 18);
+      c.strokeStyle = '#10b981';
+      c.lineWidth = 3;
+      drawRoundedRectPath(c, leftX, y, boxW, boxH, 24);
+      c.stroke();
+
+      c.fillStyle = '#047857';
+      c.font = '800 24px Heebo, Arial, sans-serif';
+      c.textAlign = 'center';
+      c.fillText('אחרי התיקון ✓', leftX + boxW / 2, y + 16);
+    } else {
+      const singleImg = hasAfter ? afterImg : beforeImg;
+      const isAfterOnly = hasAfter;
+      c.fillStyle = isAfterOnly ? '#ecfdf5' : '#ffffff';
+      drawRoundedRectPath(c, PAD, y, INNER_W, photoBlockH, 24);
+      c.fill();
+      drawImageCoverRounded(c, singleImg, PAD + 12, y + 56, INNER_W - 24, photoBlockH - 68, 18);
+      c.strokeStyle = isAfterOnly ? '#10b981' : '#cbd5e1';
+      c.lineWidth = isAfterOnly ? 3 : 2;
+      drawRoundedRectPath(c, PAD, y, INNER_W, photoBlockH, 24);
+      c.stroke();
+
+      c.fillStyle = isAfterOnly ? '#047857' : '#334155';
+      c.font = '800 25px Heebo, Arial, sans-serif';
+      c.textAlign = 'center';
+      c.fillText(isAfterOnly ? 'תיעוד לאחר ביצוע התיקון ✓' : 'תיעוד התקלה בשטח', W / 2, y + 16);
+    }
+    y += photoBlockH + 26;
+  }
+
+  // 4. Execution Summary Card
+  if (summaryCardH) {
+    c.fillStyle = '#ecfdf5';
+    drawRoundedRectPath(c, PAD, y, INNER_W, summaryCardH, 22);
+    c.fill();
+    c.strokeStyle = '#a7f3d0';
+    c.lineWidth = 2;
+    c.stroke();
+
+    c.fillStyle = '#059669';
+    drawRoundedRectPath(c, W - PAD - 10, y + 18, 10, summaryCardH - 36, 5);
+    c.fill();
+
+    c.textAlign = 'right';
+    c.fillStyle = '#065f46';
+    c.font = '800 24px Heebo, Arial, sans-serif';
+    c.fillText('סיכום ביצוע:', W - PAD - 32, y + 22);
+
+    c.fillStyle = '#0f172a';
+    c.font = '600 28px Heebo, Arial, sans-serif';
+    summaryLines.forEach((line, idx) => {
+      c.fillText(line, W - PAD - 32, y + 60 + idx * 40);
+    });
+    y += summaryCardH + 24;
+  }
+
+  // 5. Optional Materials Card
+  if (matsCardH) {
+    c.fillStyle = '#ffffff';
+    drawRoundedRectPath(c, PAD, y, INNER_W, matsCardH, 20);
+    c.fill();
+    c.strokeStyle = '#e2e8f0';
+    c.lineWidth = 2;
+    c.stroke();
+
+    c.textAlign = 'right';
+    c.fillStyle = '#475569';
+    c.font = '800 22px Heebo, Arial, sans-serif';
+    c.fillText('חומרים וחלקים:', W - PAD - 30, y + 20);
+
+    c.fillStyle = '#0f172a';
+    c.font = '700 24px Heebo, Arial, sans-serif';
+    matsLines.forEach((line, idx) => {
+      c.fillText(line, W - PAD - 30, y + 54 + idx * 36);
+    });
+    y += matsCardH + 24;
+  }
+
+  // 6. Clean Branded Footer
+  c.fillStyle = '#0f172a';
+  c.fillRect(0, totalH - footerH, W, footerH);
+  c.fillStyle = '#94a3b8';
+  c.font = '700 22px Heebo, Arial, sans-serif';
+  c.textAlign = 'right';
+  c.fillText('עמותת פרח • שירות ותחזוקה למוסדות החינוך', W - PAD, totalH - footerH + 30);
+
+  c.fillStyle = '#fde68a';
+  c.font = '800 22px Heebo, Arial, sans-serif';
+  c.textAlign = 'left';
+  c.fillText(`${t.id}  |  ${dateLabel}`, PAD, totalH - footerH + 30);
+
+  // Release temporary object URLs
+  [logoImg, beforeImg, afterImg].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+
+  // Export PNG Blob & Preview
+  try {
+    const dataUrl = canvas.toDataURL('image/png');
+    completionCardDataUrlCache = dataUrl;
+    if (previewImg) {
+      previewImg.src = dataUrl;
+      previewImg.classList.remove('hidden');
+    }
+    if (loadingEl) loadingEl.classList.add('hidden');
+    canvas.toBlob((blob) => {
+      if (seq === _ccRenderSeq) completionCardBlobCache = blob;
+    }, 'image/png');
+  } catch (err) {
+    if (loadingEl) {
+      loadingEl.textContent = '⚠️ לא ניתן היה לעבד את התמונה — ניתן לשלוח סיכום טקסט בוואטסאפ למטה.';
+    }
+  }
+}
+
+function buildCompletionCardCaptionText() {
+  if (!activeCompletionCardTicket) return '';
+  const t = activeCompletionCardTicket;
+  const ctx = resolveTicketContext(t);
+  const customSummary = (document.getElementById('ccCustomSummaryInput')?.value || '').trim();
+  const instLabel = gardenNameWithAddressText(ctx.garden, t.kindergarten, ctx.town);
+  const stIcon = getStatusIconForWa(t.status);
+  const lines = [
+    `*${t.status === 'טופלה' ? 'אישור ביצוע תחזוקה ✅' : 'עדכון תחזוקה 🛠️'} • עמותת פרח*`,
+    `🏫 *מוסד:* ${instLabel}`,
+    `🔧 *תקלה:* ${t.title}`,
+    `${stIcon} *סטטוס:* ${t.status}`
+  ];
+  if (customSummary) lines.push(`📝 *סיכום:* ${customSummary}`);
+  return lines.join('\n');
+}
+
+async function shareCompletionCardNative() {
+  if (!activeCompletionCardTicket) return;
+  const caption = buildCompletionCardCaptionText();
+  const fileName = `perach-${activeCompletionCardTicket.id || 'work'}.png`;
+
+  let blob = completionCardBlobCache;
+  if (!blob && completionCardDataUrlCache) {
+    try {
+      blob = dataUrlToBlob(completionCardDataUrlCache);
+    } catch (e) {}
+  }
+
+  if (blob && navigator.share) {
+    try {
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: 'כרטיס סגירת עבודה • עמותת פרח',
+          text: caption
+        });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+
+  // Fallback for desktop / browsers without Web Share Files API: download PNG + open WhatsApp
+  downloadCompletionCardPng();
+  const hintEl = document.getElementById('ccShareHintText');
+  if (hintEl) {
+    hintEl.innerHTML = '✅ <b>התמונה נשמרה במכשיר!</b> כעת ניתן לצרף אותה להודעת הוואטסאפ.';
+    hintEl.className = 'text-xs text-emerald-700 text-center font-extrabold';
+  }
+}
+
+function sendCompletionCardWhatsAppText() {
+  if (!activeCompletionCardTicket) return;
+  const ctx = resolveTicketContext(activeCompletionCardTicket);
+  const waPhone = (ctx.garden && ctx.garden.contact_phone)
+    ? normalizeIsraeliPhoneForWa(ctx.garden.contact_phone)
+    : '';
+  const msg = buildCompletionCardCaptionText() + `\n\n🔗 *למעקב באפליקציה:* ${safeGetAppBaseUrl()}`;
+  openWhatsAppUrlSafe(msg, waPhone);
+}
+
+function downloadCompletionCardPng() {
+  if (!completionCardDataUrlCache || !activeCompletionCardTicket) return;
+  const a = document.createElement('a');
+  a.href = completionCardDataUrlCache;
+  a.download = `perach-service-card-${activeCompletionCardTicket.id || 'ticket'}.png`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }
 
 const _debounceTimers = {};
@@ -2331,6 +3458,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                             </select>
                           </div>
                           <div class="mr-auto flex items-center gap-1.5">
+                            ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? `<button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" title="כרטיס סגירת עבודה ממותג לשליחה" class="bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 text-[11px] font-bold px-2 py-1 rounded-lg">🖼️</button>` : ''}
                             <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold px-2 py-1 rounded-lg">💬</button>
                             <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg">עריכה מלאה</button>
                           </div>
@@ -2340,6 +3468,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                         <div class="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-200/70">
                           <span class="text-[11px] font-bold text-slate-500">👷 משויך ל: ${escapeHtml(t.assigned_to)}</span>
                           <div class="flex items-center gap-1.5">
+                            ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? `<button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" title="כרטיס סגירת עבודה ממותג לשליחה" class="bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">🖼️</button>` : ''}
                             <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">💬</button>
                             <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white font-bold text-xs py-1.5 px-3 rounded-xl flex items-center gap-1 shadow-sm transition">
                               <span>🛠️</span>
@@ -2372,6 +3501,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                         ${t.notes ? `<div class="mt-1.5 text-[11px] bg-emerald-50 text-emerald-900 p-2 rounded-lg border border-emerald-200"><strong>סיכום ביצוע:</strong> ${escapeHtml(t.notes)}</div>` : ''}
                         ${matsHtml}
                         ${photosHtml}
+                        ${buildBuildingUpdatesStripHtml(t.id, true)}
                         ${directStatusHtml}
                         ${quickControls}
                       </div>
@@ -2520,6 +3650,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
         ${t.notes ? `<div class="mt-2 text-xs bg-emerald-50 text-emerald-900 p-2 rounded-lg border border-emerald-200"><strong>סיכום ביצוע:</strong> ${escapeHtml(t.notes)}</div>` : ''}
         ${matsHtml}
         ${photosHtml}
+        ${buildBuildingUpdatesStripHtml(t.id, true)}
         ${directStatusHtml}
 
         ${(isLeadMode && isManagerMode()) ? `
@@ -2541,18 +3672,24 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
           </div>
         ` : ''}
 
-        <div class="grid grid-cols-3 gap-2 mt-3 pt-2.5 border-t border-slate-100">
-          <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold text-xs py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 border border-sky-200/80 transition">
+        <div class="grid ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 mt-3 pt-2.5 border-t border-slate-100">
+          <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-sky-200/80 transition">
             <span>🧭</span>
             <span>Waze</span>
           </a>
-          <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 border border-emerald-200/80 transition">
+          <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-emerald-200/80 transition">
             <span>💬</span>
             <span>וואטסאפ</span>
           </button>
-          <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white font-bold text-xs py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 shadow-sm transition">
+          ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? `
+            <button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" class="bg-teal-50 hover:bg-teal-100 text-teal-900 font-bold text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-teal-200 transition">
+              <span>🖼️</span>
+              <span>כרטיס</span>
+            </button>
+          ` : ''}
+          <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white font-bold text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 shadow-sm transition">
             <span>🛠️</span>
-            <span>${isManagerMode() ? 'עריכה מלאה' : 'אופן טיפול'}</span>
+            <span>${isManagerMode() ? 'עריכה' : 'טיפול'}</span>
           </button>
         </div>
       </div>
@@ -3147,6 +4284,12 @@ function openWorkModal(ticketId) {
   const wmDates = document.getElementById('wmMetaDatesStrip');
   if (wmDates) {
     wmDates.innerHTML = buildTicketAgeAndAuditHtml(t);
+  }
+  const wmUpdStrip = document.getElementById('wmBuildingUpdatesStrip');
+  if (wmUpdStrip) {
+    const updHtml = buildBuildingUpdatesStripHtml(t.id, false);
+    wmUpdStrip.innerHTML = updHtml;
+    wmUpdStrip.classList.toggle('hidden', !updHtml);
   }
   const wmDatalist = document.getElementById('wmStaffDatalist');
   if (wmDatalist) {
