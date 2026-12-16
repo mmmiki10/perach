@@ -1833,6 +1833,70 @@ function escapeAttr(str) {
   return String(str || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+const HEBREW_SEARCH_GENERIC_TOKENS = new Set([
+  'גנ', 'גני', 'גנימ', 'בגנ', 'לגנ', 'מגנ',
+  'מעונ', 'מעונו', 'במעונ', 'מוסד', 'מוסדות',
+  'בית', 'ספר', 'ביהס', 'ביס', 'תת'
+]);
+
+function normalizeSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00AD]/g, '')
+    .replace(/[\u0591-\u05C7]/g, '')
+    .replace(/["'״׳`´\u2018-\u201F.]/g, '')
+    .replace(/[-–—_,|/\\()•:;\[\]{}]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeHebrewFinals(str) {
+  return String(str || '')
+    .replace(/ך/g, 'כ')
+    .replace(/ם/g, 'מ')
+    .replace(/ן/g, 'נ')
+    .replace(/ף/g, 'פ')
+    .replace(/ץ/g, 'צ');
+}
+
+function matchesSmartSearch(haystack, rawQuery) {
+  const qNorm = normalizeSearchText(rawQuery);
+  if (!qNorm) return true;
+  const hNorm = normalizeSearchText(haystack);
+  if (!hNorm) return false;
+
+  if (hNorm.includes(qNorm)) return true;
+
+  const hFin = normalizeHebrewFinals(hNorm);
+  const qFin = normalizeHebrewFinals(qNorm);
+  if (hFin.includes(qFin)) return true;
+
+  const hCompact = hFin.replace(/\s+/g, '');
+  const qCompact = qFin.replace(/\s+/g, '');
+  if (qCompact.length >= 2 && hCompact.includes(qCompact)) return true;
+
+  const tokens = qFin.split(' ').filter(Boolean);
+  const allMatch = (tokList) => tokList.every(tok => {
+    if (hFin.includes(tok) || hCompact.includes(tok)) return true;
+    // Handle common Hebrew prepositions attached to words (ב/ל/מ/ה)
+    if (tok.length >= 3 && /^[בלמה]/.test(tok)) {
+      const stripped = tok.slice(1);
+      if (hFin.includes(stripped)) return true;
+    }
+    return false;
+  });
+
+  if (tokens.length > 1 && allMatch(tokens)) return true;
+
+  // Allow queries like "גן משי" to match an institution saved as just "משי" or "מש״י"
+  const coreTokens = tokens.filter(t => !HEBREW_SEARCH_GENERIC_TOKENS.has(t));
+  if (coreTokens.length > 0 && coreTokens.length < tokens.length && allMatch(coreTokens)) {
+    return true;
+  }
+
+  return false;
+}
+
 function getAllRegions() {
   const set = new Set(regionsList);
   gardensList.forEach(g => { if (g.region) set.add(g.region); });
@@ -2640,19 +2704,27 @@ function populateNewTicketGardens(preferredGardenId = null) {
     }
   }
 
+  let searchedNationwide = false;
   if (quickQ) {
-    listToUse = listToUse.filter(g => {
-      const hay = `${gardenDisplayTitle(g)} ${g.town || ''} ${g.address || ''}`.toLowerCase();
-      return hay.includes(quickQ);
-    });
+    const matchGarden = (g) => matchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)} ${g.town || ''} ${g.region || ''} ${g.address || ''} ${g.contact_name || ''}`, quickQ);
+    listToUse = listToUse.filter(matchGarden);
+    if (listToUse.length === 0) {
+      listToUse = gardensList.filter(matchGarden);
+      if (listToUse.length > 0) {
+        searchedNationwide = true;
+        activeTownLabel = '';
+      }
+    }
   }
 
   listToUse = listToUse.slice().sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
 
   if (gardenLbl) {
-    gardenLbl.textContent = activeTownLabel
-      ? `בחר מוסד ב${activeTownLabel} (${listToUse.length}) *`
-      : `בחר מוסד (${listToUse.length}) *`;
+    gardenLbl.textContent = searchedNationwide
+      ? `תוצאות חיפוש מכל הארץ (${listToUse.length}) *`
+      : (activeTownLabel
+          ? `בחר מוסד ב${activeTownLabel} (${listToUse.length}) *`
+          : `בחר מוסד (${listToUse.length}) *`);
   }
   if (townBadge) {
     if (activeTownLabel) {
@@ -3045,13 +3117,10 @@ function renderDirectoryLists() {
   `).join('');
 
   document.getElementById('gardensCountBadge').textContent = gardensList.length;
-  const searchQ = (document.getElementById('dirGardenSearch')?.value || '').trim().toLowerCase();
+  const searchQ = (document.getElementById('dirGardenSearch')?.value || '').trim();
   const filteredGardens = searchQ
     ? gardensList.filter(g =>
-        g.name.toLowerCase().includes(searchQ) ||
-        g.town.toLowerCase().includes(searchQ) ||
-        g.region.toLowerCase().includes(searchQ) ||
-        g.address.toLowerCase().includes(searchQ)
+        matchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)} ${g.town || ''} ${g.region || ''} ${g.address || ''} ${g.contact_name || ''}`, searchQ)
       )
     : gardensList;
 

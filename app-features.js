@@ -25,6 +25,14 @@ function openWhatsAppUrlSafe(msg, phone = '') {
 if (typeof window.getAppBaseUrl !== 'function') {
   window.getAppBaseUrl = safeGetAppBaseUrl;
 }
+function safeMatchesSmartSearch(haystack, rawQuery) {
+  if (typeof window.matchesSmartSearch === 'function') {
+    return window.matchesSmartSearch(haystack, rawQuery);
+  }
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return true;
+  return String(haystack || '').toLowerCase().includes(q);
+}
 if (typeof window.shareAppFromMenu !== 'function') {
   window.shareAppFromMenu = async function() {
     const appUrl = safeGetAppBaseUrl();
@@ -1582,12 +1590,13 @@ function renderTeacherView() {
 
   const regFilter = document.getElementById('teacherRegionFilter')?.value || 'ALL';
   const townFilter = document.getElementById('teacherTownFilter')?.value || 'ALL';
-  const q = (document.getElementById('teacherSearchInput')?.value || '').trim().toLowerCase();
+  const q = (document.getElementById('teacherSearchInput')?.value || '').trim();
   const hasSearchFilter = Boolean(q);
 
   // Pre-index all tickets by garden ID (and fallback label) so rendering is instant
   const ticketsByGardenId = new Map();
   const ticketsByLabel = new Map();
+  const orphanGardensMap = new Map();
   for (let i = 0; i < tickets.length; i++) {
     const t = tickets[i];
     const ctx = resolveTicketContext(t);
@@ -1600,10 +1609,25 @@ function renderTeacherView() {
       let arr = ticketsByLabel.get(k);
       if (!arr) { arr = []; ticketsByLabel.set(k, arr); }
       arr.push(t);
+      const synthKey = `${ctx.region || 'כללי'}::${ctx.town || 'כללי'}::${k}`;
+      if (k && !orphanGardensMap.has(synthKey)) {
+        orphanGardensMap.set(synthKey, {
+          id: 'raw:' + k,
+          name: ctx.displayName || k,
+          town: ctx.town || 'כללי',
+          region: ctx.region || 'כללי',
+          address: ctx.address || '',
+          _rawKey: k,
+          _isSynthetic: true
+        });
+      }
     }
   }
 
   const getTicketsForGarden = (g) => {
+    if (g._isSynthetic) {
+      return ticketsByLabel.get(g._rawKey) || [];
+    }
     const byId = ticketsByGardenId.get(g.id) || [];
     const byKey = ticketsByLabel.get(gardenTicketKey(g)) || [];
     const byDisp = ticketsByLabel.get(gardenDisplayTitle(g)) || [];
@@ -1616,7 +1640,25 @@ function renderTeacherView() {
     return merged;
   };
 
-  const matchingGardens = gardensList.filter(g => {
+  // Deduplicate any synthetic orphan that actually matched a master garden
+  const coveredLabelKeys = new Set();
+  gardensList.forEach(g => {
+    coveredLabelKeys.add(gardenTicketKey(g));
+    coveredLabelKeys.add(gardenDisplayTitle(g));
+  });
+  const allInstitutions = [...gardensList];
+  orphanGardensMap.forEach((sg) => {
+    if (!coveredLabelKeys.has(sg._rawKey)) {
+      allInstitutions.push(sg);
+    }
+  });
+
+  const buildGardenSearchHay = (g) =>
+    `${g.name || ''} ${gardenDisplayTitle(g)} ${g.address || ''} ${g.town || ''} ${g.region || ''} ${g.contact_name || ''}`;
+  const buildTicketSearchHay = (t) =>
+    `${t.kindergarten || ''} ${t.town || ''} ${t.title || ''} ${t.description || ''} ${t.notes || ''} ${t.category || ''} ${t.assigned_to || ''} ${t.id || ''}`;
+
+  const matchingGardens = allInstitutions.filter(g => {
     if (regFilter !== 'ALL' && g.region !== regFilter) return false;
     if (townFilter !== 'ALL' && g.town !== townFilter) return false;
     const gAllTickets = getTicketsForGarden(g);
@@ -1626,10 +1668,8 @@ function renderTeacherView() {
     if (teacherStatusFilter !== 'all' && gStatusTickets.length === 0) return false;
 
     if (q) {
-      const gardenMatch = `${g.name || ''} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase().includes(q);
-      const ticketMatch = gStatusTickets.some(t =>
-        `${t.title || ''} ${t.description || ''} ${t.notes || ''} ${t.id || ''}`.toLowerCase().includes(q)
-      );
+      const gardenMatch = safeMatchesSmartSearch(buildGardenSearchHay(g), q);
+      const ticketMatch = gStatusTickets.some(t => safeMatchesSmartSearch(buildTicketSearchHay(t), q));
       if (!gardenMatch && !ticketMatch) return false;
     }
     return true;
@@ -1656,9 +1696,9 @@ function renderTeacherView() {
     const gAllTickets = getTicketsForGarden(g);
     let gTickets = gAllTickets.filter(matchesTeacherStatusFilter);
     if (q) {
-      const gardenDirectMatch = `${g.name || ''} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase().includes(q);
+      const gardenDirectMatch = safeMatchesSmartSearch(buildGardenSearchHay(g), q);
       if (!gardenDirectMatch) {
-        gTickets = gTickets.filter(t => `${t.title || ''} ${t.description || ''} ${t.notes || ''} ${t.id || ''}`.toLowerCase().includes(q));
+        gTickets = gTickets.filter(t => safeMatchesSmartSearch(buildTicketSearchHay(t), q));
       }
     }
 
@@ -1767,7 +1807,7 @@ function renderTeacherView() {
                     </div>
 
                     <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" onclick="event.stopPropagation(); openNewTicketForGarden('${escapeAttr(g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town)}', '${escapeAttr(g.region)}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-sm flex items-center gap-1 transition">
+                      <button type="button" onclick="event.stopPropagation(); openNewTicketForGarden('${escapeAttr(g._isSynthetic ? '' : g.id)}', '${escapeAttr(label)}', '${escapeAttr(g.town)}', '${escapeAttr(g.region)}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow-sm flex items-center gap-1 transition">
                         <span class="text-base leading-none">+</span>
                         <span>קריאה</span>
                       </button>
@@ -2037,7 +2077,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
   if (isManagerMode() && showAllGardens) {
     const regFilter = scopeFilters.region || 'ALL';
     const townFilter = scopeFilters.town || 'ALL';
-    const q = (scopeFilters.search || '').trim().toLowerCase();
+    const q = (scopeFilters.search || '').trim();
 
     let matchingTicketGardenIds = null;
     if (q) {
@@ -2052,10 +2092,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
       if (regFilter !== 'ALL' && g.region !== regFilter) return;
       if (townFilter !== 'ALL' && g.town !== townFilter) return;
       if (q) {
-        const matchGarden = (g.name || '').toLowerCase().includes(q) ||
-          (g.town || '').toLowerCase().includes(q) ||
-          (g.region || '').toLowerCase().includes(q) ||
-          (g.address || '').toLowerCase().includes(q);
+        const matchGarden = safeMatchesSmartSearch(`${g.name || ''} ${gardenDisplayTitle(g)} ${g.town || ''} ${g.region || ''} ${g.address || ''} ${g.contact_name || ''}`, q);
         const hasMatchingTicket = matchingTicketGardenIds.has(g.id);
         if (!matchGarden && !hasMatchingTicket) return;
       }
@@ -2516,7 +2553,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
 function renderTechView() {
   const selectedTech = document.getElementById('techSelector').value;
   const selectedReg = document.getElementById('techRegionFilter').value || 'ALL';
-  const q = (document.getElementById('techSearchInput')?.value || '').trim().toLowerCase();
+  const q = (document.getElementById('techSearchInput')?.value || '').trim();
 
   const homeBar = document.getElementById('homeRegionBarTech');
   if (homeBar) homeBar.innerHTML = buildHomeRegionBarHtml();
@@ -2550,11 +2587,10 @@ function renderTechView() {
   if (q) {
     filtered = filtered.filter(t => {
       const ctx = resolveTicketContext(t);
-      return (t.kindergarten || '').toLowerCase().includes(q) ||
-        (ctx.address || '').toLowerCase().includes(q) ||
-        (t.title || '').toLowerCase().includes(q) ||
-        (ctx.town || '').toLowerCase().includes(q) ||
-        (ctx.region || '').toLowerCase().includes(q);
+      return safeMatchesSmartSearch(
+        `${t.kindergarten || ''} ${ctx.displayName || ''} ${ctx.address || ''} ${t.title || ''} ${t.description || ''} ${t.notes || ''} ${ctx.town || ''} ${ctx.region || ''} ${t.category || ''} ${t.assigned_to || ''} ${t.id || ''}`,
+        q
+      );
     });
   }
 
@@ -2568,7 +2604,7 @@ function renderLeadView() {
   const regFilter = document.getElementById('leadRegionFilter').value || 'ALL';
   const townFilter = document.getElementById('leadTownFilter').value || 'ALL';
   const stFilter = document.getElementById('leadStatusFilter').value || 'ACTIVE';
-  const q = (document.getElementById('leadSearchInput')?.value || '').trim().toLowerCase();
+  const q = (document.getElementById('leadSearchInput')?.value || '').trim();
 
   if ((stFilter === 'טופלה' || stFilter === 'ALL') && !archiveLoaded && !archiveLoading) {
     ensureArchiveLoaded(true);
@@ -2607,11 +2643,10 @@ function renderLeadView() {
   if (q) {
     filtered = filtered.filter(t => {
       const ctx = resolveTicketContext(t);
-      return (t.kindergarten || '').toLowerCase().includes(q) ||
-        (ctx.address || '').toLowerCase().includes(q) ||
-        (t.title || '').toLowerCase().includes(q) ||
-        (ctx.town || '').toLowerCase().includes(q) ||
-        (ctx.region || '').toLowerCase().includes(q);
+      return safeMatchesSmartSearch(
+        `${t.kindergarten || ''} ${ctx.displayName || ''} ${ctx.address || ''} ${t.title || ''} ${t.description || ''} ${t.notes || ''} ${ctx.town || ''} ${ctx.region || ''} ${t.category || ''} ${t.assigned_to || ''} ${t.id || ''}`,
+        q
+      );
     });
   }
 
@@ -3335,7 +3370,7 @@ function renderTransferGardensList() {
   if (!container) return;
 
   const regFilter = document.getElementById('ttRegionFilter')?.value || 'ALL';
-  const q = (document.getElementById('ttSearchInput')?.value || '').trim().toLowerCase();
+  const q = (document.getElementById('ttSearchInput')?.value || '').trim();
 
   const currentTicket = tickets.find(x => x.id === activeTransferTicketId);
   const currentCtx = currentTicket ? resolveTicketContext(currentTicket) : null;
@@ -3344,8 +3379,8 @@ function renderTransferGardensList() {
   const filtered = gardensList.filter(g => {
     if (regFilter !== 'ALL' && g.region !== regFilter) return false;
     if (q) {
-      const hay = `${gardenDisplayTitle(g)} ${g.address || ''} ${g.town || ''} ${g.region || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      const hay = `${g.name || ''} ${gardenDisplayTitle(g)} ${g.address || ''} ${g.town || ''} ${g.region || ''}`;
+      if (!safeMatchesSmartSearch(hay, q)) return false;
     }
     return true;
   }).sort((a, b) => gardenDisplayTitle(a).localeCompare(gardenDisplayTitle(b), 'he'));
@@ -3532,7 +3567,7 @@ function getFilteredTicketsForMultiWa() {
   const regFilter = document.getElementById('wmrRegionFilter')?.value || 'ALL';
   const gardenFilter = document.getElementById('wmrGardenFilter')?.value || 'ALL';
   const stFilter = document.getElementById('wmrStatusFilter')?.value || 'ALL';
-  const q = (document.getElementById('wmrSearchInput')?.value || '').trim().toLowerCase();
+  const q = (document.getElementById('wmrSearchInput')?.value || '').trim();
   if ((stFilter === 'ALL' || stFilter === 'טופלה') && !archiveLoaded && !archiveLoading) {
     ensureArchiveLoaded(false).then(() => {
       const m = document.getElementById('waMultiReportModal');
@@ -3561,13 +3596,10 @@ function getFilteredTicketsForMultiWa() {
   if (q) {
     list = list.filter(t => {
       const ctx = resolveTicketContext(t);
-      return (t.id || '').toLowerCase().includes(q) ||
-        (t.title || '').toLowerCase().includes(q) ||
-        (t.kindergarten || '').toLowerCase().includes(q) ||
-        (ctx.address || '').toLowerCase().includes(q) ||
-        (ctx.town || '').toLowerCase().includes(q) ||
-        (ctx.region || '').toLowerCase().includes(q) ||
-        (t.notes || '').toLowerCase().includes(q);
+      return safeMatchesSmartSearch(
+        `${t.id || ''} ${t.title || ''} ${t.kindergarten || ''} ${ctx.displayName || ''} ${ctx.address || ''} ${ctx.town || ''} ${ctx.region || ''} ${t.notes || ''}`,
+        q
+      );
     });
   }
 
