@@ -1,4 +1,4 @@
-// Perach App Core v39
+// Perach App Core v40
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -108,7 +108,7 @@ let gardensHistory = [];
 let deletedTicketsTrash = [];
 let upcomingSchedule = [];
 let scheduleEditUnlocked = false;
-let scheduleBannerCollapsed = false;
+let scheduleBannerCollapsed = true;
 let editingScheduleItemId = null;
 let pendingSchedulePinAction = null;
 let usDraftTicketIds = new Set();
@@ -1774,7 +1774,17 @@ function validatePersistentAuthAgainstActivePins() {
   }
 }
 
+function resetAllCollapsibleStatesToMinimized() {
+  scheduleBannerCollapsed = true;
+  collapsedRegions = {};
+  collapsedTowns = {};
+  collapsedGardens = {};
+  expandedClosedGardens = {};
+  if (typeof ccPickerExpanded !== 'undefined') ccPickerExpanded = false;
+}
+
 function completeGateLogin(targetMode, enteredPin = '') {
+  resetAllCollapsibleStatesToMinimized();
   isAuthenticatedSession = true;
   editMode = targetMode;
   try {
@@ -2178,6 +2188,7 @@ function submitPinUnlock(e) {
 }
 
 function completePinUnlock(targetMode, enteredPin = '') {
+  resetAllCollapsibleStatesToMinimized();
   isAuthenticatedSession = true;
   editMode = targetMode;
   try {
@@ -2198,6 +2209,7 @@ function completePinUnlock(targetMode, enteredPin = '') {
 }
 
 function lockEditMode() {
+  resetAllCollapsibleStatesToMinimized();
   isAuthenticatedSession = false;
   editMode = 'view';
   pendingEditAction = null;
@@ -3662,7 +3674,6 @@ function setMyManagerId(mgrId) {
       if (mgr.region && mgr.region !== 'ALL') {
         homeRegion = mgr.region;
         homeRegionOnly = true;
-        collapsedRegions[mgr.region] = false;
         saveHomeRegionState();
       }
     }
@@ -8055,10 +8066,6 @@ function saveHomeRegionState() {
 function setHomeRegion(regionName, forceOnly = true) {
   homeRegion = String(regionName || '').trim();
   homeRegionOnly = homeRegion ? Boolean(forceOnly) : false;
-  if (homeRegion) {
-    // Auto-expand the user's home region so settlements are immediately visible
-    collapsedRegions[homeRegion] = false;
-  }
   saveHomeRegionState();
   syncDirectoryControls();
   renderAll();
@@ -8067,9 +8074,6 @@ function setHomeRegion(regionName, forceOnly = true) {
 function toggleHomeRegionOnly(onlyHome) {
   if (!homeRegion) return;
   homeRegionOnly = Boolean(onlyHome);
-  if (homeRegionOnly) {
-    collapsedRegions[homeRegion] = false;
-  }
   saveHomeRegionState();
   renderAll();
 }

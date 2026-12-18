@@ -1,4 +1,4 @@
-// Perach App Features v38
+// Perach App Features v40
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -676,6 +676,8 @@ function openReportScannerModal() {
     regSel.innerHTML = `<option value="AUTO">זיהוי אוטומטי מהדוח</option>` +
       regions.map(r => `<option value="${escapeAttr(r)}">${escapeHtml(r)}</option>`).join('');
   }
+  const rsDet = document.getElementById('rsGuidelinesDetails');
+  if (rsDet) rsDet.open = false;
   onRsDefaultRegionChange(false);
   reanalyzeReportText();
   document.getElementById('reportScannerModal').classList.remove('hidden');
@@ -3920,11 +3922,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
   sortedRegions.forEach(rNode => {
     const hasSearchFilter = Boolean((scopeFilters.search || '').trim());
     const isHomeReg = Boolean(homeRegion && rNode.region === homeRegion);
-    const rCollapsed = hasSearchFilter
-      ? false
-      : (isHomeReg && homeRegionOnly && collapsedRegions[rNode.region] === undefined
-          ? false
-          : isRegionCollapsed(rNode.region));
+    const rCollapsed = hasSearchFilter ? false : isRegionCollapsed(rNode.region);
     const regMgrObjs = getManagersForRegion(rNode.region);
     const mgrs = regMgrObjs.map(m => m.name).join(', ');
     const regTeamStaff = getStaffForRegion(rNode.region);
