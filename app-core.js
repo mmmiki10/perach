@@ -1,4 +1,4 @@
-// Perach App Core v38
+// Perach App Core v39
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -28,6 +28,7 @@ const STORAGE_KEY_TEACHER_PIN = 'perach_shomron_teacher_pin_v5';
 const STORAGE_KEY_TECH_PIN = 'perach_shomron_tech_pin_v5';
 const SESSION_EDIT_MODE_KEY = 'perach_shomron_edit_mode_v5';
 const SESSION_AUTH_KEY = 'perach_shomron_authenticated_v5';
+const STORAGE_KEY_PERSISTENT_AUTH = 'perach_shomron_persistent_auth_v1';
 const SESSION_DAILY_ROUTE_OPEN_KEY = 'perach_shomron_daily_route_open_v1';
 const SESSION_DAILY_ROUTE_TAB_KEY = 'perach_shomron_daily_route_tab_v1';
 
@@ -1688,7 +1689,7 @@ function onGatePinTyping() {
   const entered = inp.value.trim();
   const res = evaluateRolePin(entered, selectedGateRole);
   if (res && res.ok) {
-    completeGateLogin(res.mode);
+    completeGateLogin(res.mode, entered);
     return;
   }
   const expectedPin = getExpectedPinForGateRole(selectedGateRole);
@@ -1707,7 +1708,7 @@ function submitGateLogin(e) {
   const entered = (inp ? inp.value : '').trim();
   const res = evaluateRolePin(entered, selectedGateRole);
   if (res && res.ok) {
-    completeGateLogin(res.mode);
+    completeGateLogin(res.mode, entered);
   } else {
     if (err) {
       err.textContent = '❌ קוד שגוי לתפקיד שנבחר, נא לנסות שוב';
@@ -1720,13 +1721,67 @@ function submitGateLogin(e) {
   }
 }
 
-function completeGateLogin(targetMode) {
+function getExpectedPinForEditMode(mode) {
+  if (mode === 'manager') return currentManagerPin;
+  if (mode === 'teacher') return currentTeacherPin;
+  return currentTechPin;
+}
+
+function savePersistentAuth(mode, enteredPin = '') {
+  try {
+    const pinToSave = String(enteredPin || getExpectedPinForEditMode(mode) || '').trim();
+    if (!mode || pinToSave.length < 4) return;
+    localStorage.setItem(STORAGE_KEY_PERSISTENT_AUTH, JSON.stringify({
+      mode,
+      pin: pinToSave,
+      savedAt: new Date().toISOString()
+    }));
+  } catch (e) {}
+}
+
+function clearPersistentAuth() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_PERSISTENT_AUTH);
+  } catch (e) {}
+}
+
+function readPersistentAuth() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PERSISTENT_AUTH);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' &&
+        (parsed.mode === 'manager' || parsed.mode === 'teacher' || parsed.mode === 'view') &&
+        typeof parsed.pin === 'string' && parsed.pin.trim().length >= 4) {
+      return { mode: parsed.mode, pin: parsed.pin.trim() };
+    }
+  } catch (e) {}
+  return null;
+}
+
+function validatePersistentAuthAgainstActivePins() {
+  if (!isAuthenticatedSession) return;
+  const saved = readPersistentAuth();
+  if (!saved || saved.mode !== editMode) return;
+  const expectedPin = getExpectedPinForEditMode(editMode);
+  if (expectedPin && saved.pin !== expectedPin) {
+    lockEditMode();
+    const err = document.getElementById('gatePinError');
+    if (err) {
+      err.textContent = 'ℹ️ קוד הגישה עודכן במערכת — נא להזין את הקוד החדש';
+      err.classList.remove('hidden');
+    }
+  }
+}
+
+function completeGateLogin(targetMode, enteredPin = '') {
   isAuthenticatedSession = true;
   editMode = targetMode;
   try {
     sessionStorage.setItem(SESSION_AUTH_KEY, '1');
     sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
   } catch (e) {}
+  savePersistentAuth(editMode, enteredPin);
 
   const err = document.getElementById('gatePinError');
   if (err) err.classList.add('hidden');
@@ -1761,8 +1816,17 @@ function initEditModeState() {
       editMode = savedMode;
       scheduleEditUnlocked = sessionStorage.getItem(SESSION_SCHEDULE_EDIT_KEY) === '1';
     } else {
-      isAuthenticatedSession = false;
-      editMode = 'view';
+      const persisted = readPersistentAuth();
+      if (persisted && persisted.pin === getExpectedPinForEditMode(persisted.mode)) {
+        isAuthenticatedSession = true;
+        editMode = persisted.mode;
+        scheduleEditUnlocked = false;
+        sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+        sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
+      } else {
+        isAuthenticatedSession = false;
+        editMode = 'view';
+      }
     }
   } catch (e) {
     isAuthenticatedSession = false;
@@ -2081,7 +2145,7 @@ function onPinUnlockTyping() {
   const entered = inp.value.trim();
   const res = evaluateEnteredPin(entered);
   if (res && res.ok) {
-    completePinUnlock(res.mode);
+    completePinUnlock(res.mode, entered);
     return;
   }
   const expectedPin = getExpectedPinForUnlockTarget(selectedUnlockTarget);
@@ -2100,7 +2164,7 @@ function submitPinUnlock(e) {
   const entered = (inp ? inp.value : '').trim();
   const res = evaluateEnteredPin(entered);
   if (res && res.ok) {
-    completePinUnlock(res.mode);
+    completePinUnlock(res.mode, entered);
   } else {
     if (err) {
       err.textContent = (res && res.reason) ? res.reason : '❌ קוד שגוי לתפקיד שנבחר, נסה שוב';
@@ -2113,13 +2177,14 @@ function submitPinUnlock(e) {
   }
 }
 
-function completePinUnlock(targetMode) {
+function completePinUnlock(targetMode, enteredPin = '') {
   isAuthenticatedSession = true;
   editMode = targetMode;
   try {
     sessionStorage.setItem(SESSION_AUTH_KEY, '1');
     sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
   } catch (e) {}
+  savePersistentAuth(editMode, enteredPin);
   const actionToRun = pendingEditAction;
   pendingEditAction = null;
   unlockTargetLocked = false;
@@ -2147,6 +2212,7 @@ function lockEditMode() {
     sessionStorage.removeItem(SESSION_DAILY_ROUTE_TAB_KEY);
     sessionStorage.removeItem(SESSION_SCHEDULE_EDIT_KEY);
   } catch (e) {}
+  clearPersistentAuth();
   ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal', 'backupRestoreModal', 'upcomingScheduleModal', 'schedulePinModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
@@ -2262,6 +2328,7 @@ async function submitChangePin(e) {
   } else {
     currentManagerPin = next;
     try { localStorage.setItem(STORAGE_KEY_MANAGER_PIN, currentManagerPin); } catch (err) {}
+    if (editMode === 'manager') savePersistentAuth('manager', currentManagerPin);
     enqueueOfflineOp({
       type: 'upsert_directory',
       key: 'manager_pin_code',
@@ -4159,6 +4226,8 @@ async function syncFromCloud(seedIfEmpty = false) {
     } else if (seedIfEmpty) {
       upserts.push({ key: 'tech_pin_code', value: currentTechPin, updated_at: new Date().toISOString() });
     }
+
+    validatePersistentAuthAgainstActivePins();
 
     if (upserts.length) {
       await sb.from('app_config').upsert(upserts, { onConflict: 'key' });
