@@ -1616,25 +1616,28 @@ NOTIFY pgrst, 'reload schema';</pre>
 
         <div class="border border-dashed border-slate-300 rounded-xl p-3 bg-slate-50/80 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-slate-700">📷 צירוף תמונה של התקלה (אופציונלי)</span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-bold text-slate-700">📷 תמונות של התקלה</span>
+              <span id="ntPhotoCountBadge" class="text-[11px] font-extrabold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded-md">(0/3)</span>
+            </div>
             <button type="button" id="ntClearPhotoBtn" onclick="clearNewTicketPhoto()" class="hidden text-[11px] font-extrabold text-rose-600 hover:text-rose-700 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200">
-              ✕ הסר תמונה
+              ✕ נקה הכל
             </button>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div id="ntPhotoActionsRow" class="grid grid-cols-2 gap-2">
             <label class="cursor-pointer bg-white hover:bg-slate-100 active:scale-[0.99] border border-slate-300 text-slate-800 text-xs font-extrabold py-2 px-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
               <span>📸</span>
-              <span>צלם תמונה</span>
+              <span>צלם</span>
               <input id="ntPhotoCameraInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleNewTicketPhotoUpload(event)" />
             </label>
             <label class="cursor-pointer bg-white hover:bg-slate-100 active:scale-[0.99] border border-slate-300 text-slate-800 text-xs font-extrabold py-2 px-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
               <span>🖼️</span>
-              <span>בחר מגלריה</span>
-              <input id="ntPhotoGalleryInput" type="file" accept="image/*" class="hidden" onchange="handleNewTicketPhotoUpload(event)" />
+              <span>גלריה (עד 3)</span>
+              <input id="ntPhotoGalleryInput" type="file" accept="image/*" multiple class="hidden" onchange="handleNewTicketPhotoUpload(event)" />
             </label>
           </div>
           <div id="ntPhotoPreview" class="text-center">
-            <span class="text-[11px] text-slate-400">ניתן לצלם ישירות או לבחור תמונה קיימת מהמכשיר</span>
+            <span class="text-[11px] text-slate-400">ניתן לצלם או לבחור עד 3 תמונות (כל צילום נוסף מצטרף לקיימות)</span>
           </div>
         </div>
 
@@ -1772,24 +1775,46 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
         </div>
 
-        <!-- Before / After Photos -->
-        <div class="grid grid-cols-2 gap-3">
-          <div class="border border-dashed border-slate-300 rounded-xl p-2.5 text-center bg-slate-50">
-            <span class="block text-xs font-bold text-slate-700 mb-1.5">📷 תמונת לפני</span>
-            <label class="cursor-pointer inline-block bg-white border border-slate-300 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm hover:bg-slate-100">
-              צלם / בחר
-              <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event, 'before')" />
-            </label>
-            <div id="previewBefore" class="mt-2"></div>
+        <!-- Before / After Photos (Up to 3 Each) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="border border-dashed border-slate-300 rounded-xl p-2.5 bg-slate-50 space-y-2">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-extrabold text-slate-800">📷 תמונות לפני</span>
+              <span id="wmBeforeCount" class="text-[11px] font-extrabold text-slate-700 bg-white border border-slate-300 px-1.5 py-0.5 rounded-md">(0/3)</span>
+            </div>
+            <div id="wmBeforeActions" class="grid grid-cols-2 gap-1.5">
+              <label class="cursor-pointer bg-white hover:bg-slate-100 active:scale-[0.98] border border-slate-300 text-slate-800 text-xs font-extrabold py-1.5 px-2 rounded-lg shadow-2xs flex items-center justify-center gap-1 transition">
+                <span>📸</span>
+                <span>צלם</span>
+                <input id="wmBeforeCameraInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event, 'before')" />
+              </label>
+              <label class="cursor-pointer bg-white hover:bg-slate-100 active:scale-[0.98] border border-slate-300 text-slate-800 text-xs font-extrabold py-1.5 px-2 rounded-lg shadow-2xs flex items-center justify-center gap-1 transition">
+                <span>🖼️</span>
+                <span>גלריה</span>
+                <input id="wmBeforeGalleryInput" type="file" accept="image/*" multiple class="hidden" onchange="handlePhotoUpload(event, 'before')" />
+              </label>
+            </div>
+            <div id="previewBefore" class="text-center"></div>
           </div>
 
-          <div class="border border-dashed border-slate-300 rounded-xl p-2.5 text-center bg-slate-50">
-            <span class="block text-xs font-bold text-slate-700 mb-1.5">📷 תמונת אחרי</span>
-            <label class="cursor-pointer inline-block bg-white border border-slate-300 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm hover:bg-slate-100">
-              צלם / בחר
-              <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event, 'after')" />
-            </label>
-            <div id="previewAfter" class="mt-2"></div>
+          <div class="border border-dashed border-emerald-300 rounded-xl p-2.5 bg-emerald-50/40 space-y-2">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-extrabold text-emerald-900">📷 תמונות אחרי</span>
+              <span id="wmAfterCount" class="text-[11px] font-extrabold text-emerald-800 bg-white border border-emerald-300 px-1.5 py-0.5 rounded-md">(0/3)</span>
+            </div>
+            <div id="wmAfterActions" class="grid grid-cols-2 gap-1.5">
+              <label class="cursor-pointer bg-white hover:bg-emerald-50 active:scale-[0.98] border border-emerald-300 text-emerald-950 text-xs font-extrabold py-1.5 px-2 rounded-lg shadow-2xs flex items-center justify-center gap-1 transition">
+                <span>📸</span>
+                <span>צלם</span>
+                <input id="wmAfterCameraInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event, 'after')" />
+              </label>
+              <label class="cursor-pointer bg-white hover:bg-emerald-50 active:scale-[0.98] border border-emerald-300 text-emerald-950 text-xs font-extrabold py-1.5 px-2 rounded-lg shadow-2xs flex items-center justify-center gap-1 transition">
+                <span>🖼️</span>
+                <span>גלריה</span>
+                <input id="wmAfterGalleryInput" type="file" accept="image/*" multiple class="hidden" onchange="handlePhotoUpload(event, 'after')" />
+              </label>
+            </div>
+            <div id="previewAfter" class="text-center"></div>
           </div>
         </div>
 
@@ -2293,7 +2318,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 41)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 42)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -2663,26 +2688,29 @@ NOTIFY pgrst, 'reload schema';</pre>
           <textarea id="ttuNoteInput" rows="3" placeholder="למשל: הוספתי תמונה מקרוב של הברז, המפתח אצל המזכירה..." class="w-full bg-slate-50 border border-slate-300 focus:border-sky-600 rounded-xl p-3 text-xs sm:text-sm font-semibold text-slate-900 outline-none"></textarea>
         </div>
 
-        <!-- Optional Additional Photo -->
+        <!-- Optional Additional Photos (Up to 3) -->
         <div class="border border-dashed border-sky-300 rounded-xl p-3 bg-sky-50/40 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-sky-950">📷 צירוף תמונה נוספת (אופציונלי)</span>
-            <button type="button" id="ttuClearPhotoBtn" onclick="clearTeacherUpdatePhoto()" class="hidden text-[11px] font-extrabold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg">✕ הסר תמונה</button>
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-bold text-sky-950">📷 צירוף תמונות נוספות</span>
+              <span id="ttuPhotoCountBadge" class="text-[11px] font-extrabold text-sky-900 bg-white border border-sky-300 px-1.5 py-0.5 rounded-md">(0/3)</span>
+            </div>
+            <button type="button" id="ttuClearPhotoBtn" onclick="clearTeacherUpdatePhoto()" class="hidden text-[11px] font-extrabold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg">✕ נקה הכל</button>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div id="ttuPhotoActionsRow" class="grid grid-cols-2 gap-2">
             <label class="cursor-pointer bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-extrabold py-2 px-2.5 rounded-xl shadow-2xs flex items-center justify-center gap-1.5 transition">
               <span>📸</span>
-              <span>צלם תמונה</span>
+              <span>צלם</span>
               <input id="ttuPhotoCameraInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleTeacherUpdatePhotoUpload(event)" />
             </label>
             <label class="cursor-pointer bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-extrabold py-2 px-2.5 rounded-xl shadow-2xs flex items-center justify-center gap-1.5 transition">
               <span>🖼️</span>
-              <span>בחר מגלריה</span>
-              <input id="ttuPhotoGalleryInput" type="file" accept="image/*" class="hidden" onchange="handleTeacherUpdatePhotoUpload(event)" />
+              <span>גלריה (עד 3)</span>
+              <input id="ttuPhotoGalleryInput" type="file" accept="image/*" multiple class="hidden" onchange="handleTeacherUpdatePhotoUpload(event)" />
             </label>
           </div>
           <div id="ttuPhotoPreview" class="text-center">
-            <span class="text-[11px] text-slate-400">אפשר לצלם מקרוב או לצרף תמונה מהמכשיר</span>
+            <span class="text-[11px] text-slate-400">אפשר לצלם או לבחור עד 3 תמונות (מצטבר)</span>
           </div>
         </div>
 
@@ -3038,14 +3066,23 @@ NOTIFY pgrst, 'reload schema';</pre>
     </div>
   </div>
 
-  <!-- ==================== MODAL: IMAGE LIGHTBOX ==================== -->
-  <div id="imageModal" onclick="this.classList.add('hidden')" class="hidden fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-    <img id="lightboxImg" src="" alt="תצוגה מוגדלת" class="max-w-full max-h-[88vh] rounded-xl shadow-2xl" />
+  <!-- ==================== MODAL: IMAGE LIGHTBOX (WITH GALLERY NAVIGATION) ==================== -->
+  <div id="imageModal" onclick="if(event.target===this) closeLightbox()" style="z-index: 90;" class="hidden fixed inset-0 bg-black/90 flex flex-col items-center justify-center p-3 sm:p-5 select-none">
+    <div class="w-full max-w-4xl flex items-center justify-between gap-2 pb-2.5">
+      <span id="lightboxCounter" class="text-xs sm:text-sm font-extrabold text-white bg-white/15 border border-white/20 px-3 py-1.5 rounded-full backdrop-blur-sm">תמונה</span>
+      <button type="button" onclick="closeLightbox()" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/30 text-white font-extrabold text-base flex items-center justify-center border border-white/25 transition">✕</button>
+    </div>
+
+    <div class="relative w-full max-w-4xl flex-1 flex items-center justify-center min-h-0">
+      <button type="button" id="lightboxPrevBtn" onclick="event.stopPropagation(); stepLightbox(-1)" aria-label="תמונה קודמת" class="hidden absolute right-1 sm:right-2 z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/85 text-white border border-white/30 text-xl font-extrabold flex items-center justify-center shadow-lg active:scale-95 transition">❯</button>
+      <img id="lightboxImg" src="" alt="תצוגה מוגדלת" onclick="event.stopPropagation()" class="max-w-full max-h-[80vh] object-contain rounded-xl shadow-2xl" />
+      <button type="button" id="lightboxNextBtn" onclick="event.stopPropagation(); stepLightbox(1)" aria-label="תמונה הבאה" class="hidden absolute left-1 sm:left-2 z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/85 text-white border border-white/30 text-xl font-extrabold flex items-center justify-center shadow-lg active:scale-95 transition">❮</button>
+    </div>
   </div>
 
   <script src="institutions-data.js?v=perach-split-v38"></script>
-  <script src="app-core.js?v=perach-split-v41"></script>
-  <script src="app-features.js?v=perach-split-v41"></script>
+  <script src="app-core.js?v=perach-split-v42"></script>
+  <script src="app-features.js?v=perach-split-v42"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">

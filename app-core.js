@@ -1,4 +1,4 @@
-// Perach App Core v41
+// Perach App Core v42
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -179,9 +179,45 @@ let activeWorkTicketId = null;
 let workDraftStatus = 'בטיפול';
 let workDraftPriority = 'רגילה';
 let workDraftMaterials = [];
-let workDraftBefore = '';
-let workDraftAfter = '';
-let newTicketPhotoBefore = '';
+const MAX_PHOTOS_PER_SLOT = 3;
+let workDraftBefore = [];
+let workDraftAfter = [];
+let newTicketPhotoBefore = [];
+
+function parsePhotoList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map(x => String(x || '').trim()).filter(Boolean).slice(0, MAX_PHOTOS_PER_SLOT);
+  }
+  const str = String(raw).trim();
+  if (!str) return [];
+  if (str.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return parsed.map(x => String(x || '').trim()).filter(Boolean).slice(0, MAX_PHOTOS_PER_SLOT);
+      }
+    } catch (e) {}
+  }
+  return [str];
+}
+
+function serializePhotoList(arr) {
+  const list = parsePhotoList(arr);
+  if (!list.length) return '';
+  if (list.length === 1) return list[0];
+  return JSON.stringify(list);
+}
+
+function stripInlinePhotosFromField(raw) {
+  const list = parsePhotoList(raw).filter(p => !String(p).startsWith('data:image/'));
+  return serializePhotoList(list);
+}
+
+function hasTicketAnyPhoto(t) {
+  if (!t) return false;
+  return parsePhotoList(t.photo_before).length > 0 || parsePhotoList(t.photo_after).length > 0;
+}
 
 let activeAddressGardenId = null;
 let draftGardenLat = null;
@@ -230,8 +266,8 @@ function stripInlinePhotosForBackup(snapshot) {
     ...snapshot,
     tickets: (snapshot.tickets || []).map(t => ({
       ...t,
-      photo_before: (t.photo_before && t.photo_before.startsWith('data:image/')) ? '' : (t.photo_before || ''),
-      photo_after: (t.photo_after && t.photo_after.startsWith('data:image/')) ? '' : (t.photo_after || '')
+      photo_before: stripInlinePhotosFromField(t.photo_before),
+      photo_after: stripInlinePhotosFromField(t.photo_after)
     })),
     offlineOutbox: []
   };
@@ -802,11 +838,12 @@ function downloadInstitutionsDataJsFile() {
 const MAX_DELETED_TICKETS_TRASH = 50;
 
 function sanitizePhotoForTrash(photoVal) {
-  const s = String(photoVal || '').trim();
-  if (!s) return '';
-  if (s.startsWith('http://') || s.startsWith('https://')) return s;
-  if (s.startsWith('data:image/') && s.length <= 45000) return s;
-  return '';
+  const list = parsePhotoList(photoVal).filter(s => {
+    if (s.startsWith('http://') || s.startsWith('https://')) return true;
+    if (s.startsWith('data:image/') && s.length <= 45000) return true;
+    return false;
+  });
+  return serializePhotoList(list);
 }
 
 function normalizeTicketForBackup(raw, idx = 0) {
@@ -1082,7 +1119,7 @@ async function downloadFullJsonBackup() {
   const datePart = nowIso.slice(0, 10);
   const backupObj = {
     app: 'perach-maintenance',
-    version: 41,
+    version: 42,
     exported_at: nowIso,
     regions: regionsList,
     managers: areaManagersList,
@@ -3155,7 +3192,8 @@ async function uploadPhotoToCloudStorage(dataUrl, ticketId, slot) {
   try {
     const blob = dataUrlToBlob(dataUrl);
     const safeId = String(ticketId || 'tk').replace(/[^A-Za-z0-9_-]/g, '');
-    const filePath = `${safeId}/${slot}-${Date.now()}.jpg`;
+    const uniq = Math.random().toString(36).slice(2, 6);
+    const filePath = `${safeId}/${slot}-${Date.now()}-${uniq}.jpg`;
     const { error } = await sb.storage
       .from('ticket-photos')
       .upload(filePath, blob, { contentType: 'image/jpeg', upsert: true });
@@ -3166,6 +3204,25 @@ async function uploadPhotoToCloudStorage(dataUrl, ticketId, slot) {
     }
   } catch (e) {}
   return dataUrl;
+}
+
+async function uploadPhotoFieldToCloudStorage(rawField, ticketId, slotPrefix) {
+  const list = parsePhotoList(rawField);
+  if (!list.length) return { value: '', changed: false };
+  let changed = false;
+  const uploaded = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (String(item).startsWith('data:image/')) {
+      const url = await uploadPhotoToCloudStorage(item, ticketId, `${slotPrefix}-${i + 1}`);
+      if (url !== item) changed = true;
+      uploaded.push(url);
+    } else {
+      uploaded.push(item);
+    }
+  }
+  const serialized = serializePhotoList(uploaded);
+  return { value: serialized, changed: changed || serialized !== String(rawField || '') };
 }
 
 async function flushOfflineOutbox() {
@@ -3179,17 +3236,17 @@ async function flushOfflineOutbox() {
         const payload = { ...op.payload };
         let replacedLocalPhoto = false;
 
-        if (payload.photo_before && String(payload.photo_before).startsWith('data:image/')) {
-          const uploadedUrl = await uploadPhotoToCloudStorage(payload.photo_before, payload.id, 'before');
-          if (uploadedUrl !== payload.photo_before) {
-            payload.photo_before = uploadedUrl;
+        if (payload.photo_before) {
+          const resBefore = await uploadPhotoFieldToCloudStorage(payload.photo_before, payload.id, 'before');
+          if (resBefore.changed) {
+            payload.photo_before = resBefore.value;
             replacedLocalPhoto = true;
           }
         }
-        if (payload.photo_after && String(payload.photo_after).startsWith('data:image/')) {
-          const uploadedUrl = await uploadPhotoToCloudStorage(payload.photo_after, payload.id, 'after');
-          if (uploadedUrl !== payload.photo_after) {
-            payload.photo_after = uploadedUrl;
+        if (payload.photo_after) {
+          const resAfter = await uploadPhotoFieldToCloudStorage(payload.photo_after, payload.id, 'after');
+          if (resAfter.changed) {
+            payload.photo_after = resAfter.value;
             replacedLocalPhoto = true;
           }
         }
@@ -3212,11 +3269,13 @@ async function flushOfflineOutbox() {
         const preparedBatch = [];
         for (const rawRow of op.payload) {
           const row = { ...rawRow };
-          if (row.photo_before && String(row.photo_before).startsWith('data:image/')) {
-            row.photo_before = await uploadPhotoToCloudStorage(row.photo_before, row.id, 'before');
+          if (row.photo_before) {
+            const resBefore = await uploadPhotoFieldToCloudStorage(row.photo_before, row.id, 'before');
+            row.photo_before = resBefore.value;
           }
-          if (row.photo_after && String(row.photo_after).startsWith('data:image/')) {
-            row.photo_after = await uploadPhotoToCloudStorage(row.photo_after, row.id, 'after');
+          if (row.photo_after) {
+            const resAfter = await uploadPhotoFieldToCloudStorage(row.photo_after, row.id, 'after');
+            row.photo_after = resAfter.value;
           }
           preparedBatch.push(row);
         }
@@ -3251,13 +3310,13 @@ async function flushOfflineOutbox() {
                 if (entry && Array.isArray(entry.bm_updates)) {
                   for (let uIdx = 0; uIdx < entry.bm_updates.length; uIdx++) {
                     const upd = entry.bm_updates[uIdx];
-                    if (upd && upd.photo && String(upd.photo).startsWith('data:image/')) {
-                      const uploadedUrl = await uploadPhotoToCloudStorage(upd.photo, tId, 'bm-' + uIdx);
-                      if (uploadedUrl !== upd.photo) {
-                        upd.photo = uploadedUrl;
+                    if (upd && upd.photo) {
+                      const resBm = await uploadPhotoFieldToCloudStorage(upd.photo, tId, 'bm-' + uIdx);
+                      if (resBm.changed) {
+                        upd.photo = resBm.value;
                         metaReplaced = true;
                         if (ticketMetaMap[tId] && Array.isArray(ticketMetaMap[tId].bm_updates) && ticketMetaMap[tId].bm_updates[uIdx]) {
-                          ticketMetaMap[tId].bm_updates[uIdx].photo = uploadedUrl;
+                          ticketMetaMap[tId].bm_updates[uIdx].photo = resBm.value;
                         }
                       }
                     }
@@ -3614,8 +3673,8 @@ function saveLocalCache() {
       .filter(t => t.status !== 'טופלה')
       .map(t => ({
         ...t,
-        photo_before: (t.photo_before && t.photo_before.startsWith('data:image/')) ? '' : (t.photo_before || ''),
-        photo_after: (t.photo_after && t.photo_after.startsWith('data:image/')) ? '' : (t.photo_after || '')
+        photo_before: stripInlinePhotosFromField(t.photo_before),
+        photo_after: stripInlinePhotosFromField(t.photo_after)
       }));
     safeSet(STORAGE_KEY_TICKETS, JSON.stringify(lightTickets));
   }
@@ -7868,7 +7927,7 @@ function clearTicketClosedMeta(ticketId) {
 function getTicketBuildingUpdates(ticketId) {
   const meta = getTicketMeta(ticketId);
   if (!meta || !Array.isArray(meta.bm_updates)) return [];
-  return meta.bm_updates.filter(u => u && (u.text || u.photo));
+  return meta.bm_updates.filter(u => u && (u.text || parsePhotoList(u.photo).length > 0));
 }
 
 function buildBuildingUpdatesStripHtml(ticketId, compact = false) {
@@ -7880,15 +7939,25 @@ function buildBuildingUpdatesStripHtml(ticketId, compact = false) {
         <span class="text-[11px] font-extrabold text-sky-950">💬 עדכונים מאחראית מבנה (${updates.length}):</span>
       </div>
       <div class="space-y-1.5">
-        ${updates.map(u => `
+        ${updates.map((u, uIdx) => {
+          const uPhotos = parsePhotoList(u.photo);
+          const photoWord = uPhotos.length > 1 ? `📷 צורפו ${uPhotos.length} תמונות נוספות` : '📷 צורפה תמונה נוספת';
+          return `
           <div class="bg-white/95 border border-sky-200/70 rounded-lg px-2.5 py-1.5 space-y-1">
             <div class="flex items-start justify-between gap-2">
-              <span class="text-xs font-bold text-slate-800 leading-snug">${u.text ? escapeHtml(u.text) : '📷 צורפה תמונה נוספת'}</span>
+              <span class="text-xs font-bold text-slate-800 leading-snug">${u.text ? escapeHtml(u.text) : photoWord}</span>
               ${u.created_at ? `<span class="text-[10px] font-bold text-slate-400 shrink-0">${escapeHtml(formatDateTimeShortHe(u.created_at))}</span>` : ''}
             </div>
-            ${u.photo ? `<img onclick="event.stopPropagation(); openLightbox('${u.photo}')" src="${u.photo}" alt="תמונה נוספת" class="w-16 h-16 object-cover rounded-lg border border-sky-300 cursor-pointer mt-1" />` : ''}
+            ${uPhotos.length ? `
+              <div class="flex flex-wrap gap-1.5 mt-1">
+                ${uPhotos.map((pSrc, pIdx) => `
+                  <img onclick="event.stopPropagation(); openBuildingUpdateLightbox('${escapeAttr(ticketId)}', ${uIdx}, ${pIdx})" src="${escapeAttr(pSrc)}" alt="תמונה נוספת ${pIdx + 1}" class="w-16 h-16 object-cover rounded-lg border border-sky-300 cursor-pointer" />
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
     </div>
   `;

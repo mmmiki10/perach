@@ -1,4 +1,4 @@
-// Perach App Features v41
+// Perach App Features v42
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -1597,7 +1597,7 @@ function matchesTeacherStatusFilter(t) {
 
 // ==================== BUILDING MANAGER: MY INSTITUTIONS, STEPPER & UPDATES ====================
 let activeTeacherUpdateTicketId = null;
-let teacherUpdatePhotoDraft = '';
+let teacherUpdatePhotoDraft = [];
 
 function openPrimaryTeacherNewTicket() {
   const pinned = getValidMyInstitutions();
@@ -1810,7 +1810,7 @@ function openTeacherTicketUpdateModal(ticketId) {
   const t = tickets.find(x => x.id === ticketId);
   if (!t) return;
   activeTeacherUpdateTicketId = ticketId;
-  teacherUpdatePhotoDraft = '';
+  teacherUpdatePhotoDraft = [];
 
   const ctx = resolveTicketContext(t);
   const idEl = document.getElementById('ttuTicketId');
@@ -1847,17 +1847,37 @@ function appendTeacherUpdatePreset(presetText) {
   noteInp.focus();
 }
 
-function handleTeacherUpdatePhotoUpload(event) {
-  const file = event.target.files && event.target.files[0];
-  if (!file) return;
-  compressImageFileToDataUrl(file, (compressedDataUrl) => {
-    teacherUpdatePhotoDraft = compressedDataUrl;
-    renderTeacherUpdatePhotoPreview();
+async function handleTeacherUpdatePhotoUpload(event) {
+  const files = Array.from((event.target && event.target.files) || []);
+  if (event.target) event.target.value = '';
+  if (!files.length) return;
+
+  const remaining = MAX_PHOTOS_PER_SLOT - teacherUpdatePhotoDraft.length;
+  if (remaining <= 0) {
+    alert(`ניתן לצרף עד ${MAX_PHOTOS_PER_SLOT} תמונות. כדי להוסיף אחרת, הסר אחת מהתמונות הקיימות.`);
+    return;
+  }
+  const toProcess = files.slice(0, remaining);
+  const compressed = await compressFilesListToDataUrls(toProcess);
+  compressed.forEach(url => {
+    if (teacherUpdatePhotoDraft.length < MAX_PHOTOS_PER_SLOT) {
+      teacherUpdatePhotoDraft.push(url);
+    }
   });
+  renderTeacherUpdatePhotoPreview();
+  if (files.length > remaining) {
+    alert(`ניתן לצרף עד ${MAX_PHOTOS_PER_SLOT} תמונות (נשמרו ${teacherUpdatePhotoDraft.length} מתוך ${MAX_PHOTOS_PER_SLOT}).`);
+  }
+}
+
+function removeTeacherUpdatePhoto(idx) {
+  if (idx < 0 || idx >= teacherUpdatePhotoDraft.length) return;
+  teacherUpdatePhotoDraft.splice(idx, 1);
+  renderTeacherUpdatePhotoPreview();
 }
 
 function clearTeacherUpdatePhoto() {
-  teacherUpdatePhotoDraft = '';
+  teacherUpdatePhotoDraft = [];
   const cam = document.getElementById('ttuPhotoCameraInput');
   const gal = document.getElementById('ttuPhotoGalleryInput');
   if (cam) cam.value = '';
@@ -1868,12 +1888,34 @@ function clearTeacherUpdatePhoto() {
 function renderTeacherUpdatePhotoPreview() {
   const prevEl = document.getElementById('ttuPhotoPreview');
   const clearBtn = document.getElementById('ttuClearPhotoBtn');
+  const countBadge = document.getElementById('ttuPhotoCountBadge');
+  const actionsRow = document.getElementById('ttuPhotoActionsRow');
+  const count = teacherUpdatePhotoDraft.length;
+
+  if (countBadge) {
+    countBadge.textContent = `(${count}/${MAX_PHOTOS_PER_SLOT})`;
+    countBadge.className = count >= MAX_PHOTOS_PER_SLOT
+      ? 'text-[11px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded-md'
+      : 'text-[11px] font-extrabold text-sky-900 bg-white border border-sky-300 px-1.5 py-0.5 rounded-md';
+  }
+  if (actionsRow) {
+    actionsRow.classList.toggle('opacity-50', count >= MAX_PHOTOS_PER_SLOT);
+  }
   if (!prevEl) return;
-  if (teacherUpdatePhotoDraft) {
-    prevEl.innerHTML = `<img onclick="openLightbox('${teacherUpdatePhotoDraft}')" src="${teacherUpdatePhotoDraft}" alt="תמונה נוספת" class="max-h-36 mx-auto object-cover rounded-xl border border-sky-300 shadow-xs cursor-pointer" />`;
+  if (count > 0) {
+    prevEl.innerHTML = `
+      <div class="grid grid-cols-3 gap-2 mt-1">
+        ${teacherUpdatePhotoDraft.map((src, idx) => `
+          <div class="relative group">
+            <img onclick="openDraftLightbox('teacher', ${idx})" src="${src}" alt="תמונה נוספת ${idx + 1}" class="w-full h-20 object-cover rounded-xl border border-sky-300 shadow-2xs cursor-pointer" />
+            <button type="button" onclick="event.stopPropagation(); removeTeacherUpdatePhoto(${idx})" title="הסר תמונה" class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold flex items-center justify-center shadow">✕</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
     if (clearBtn) clearBtn.classList.remove('hidden');
   } else {
-    prevEl.innerHTML = '<span class="text-[11px] text-slate-400">אפשר לצלם מקרוב או לצרף תמונה מהמכשיר</span>';
+    prevEl.innerHTML = '<span class="text-[11px] text-slate-400">אפשר לצלם או לבחור עד 3 תמונות (מצטבר)</span>';
     if (clearBtn) clearBtn.classList.add('hidden');
   }
 }
@@ -1885,7 +1927,7 @@ async function submitTeacherTicketUpdate(e) {
   if (!t) return;
 
   const text = (document.getElementById('ttuNoteInput')?.value || '').trim();
-  const photo = teacherUpdatePhotoDraft || '';
+  const photo = serializePhotoList(teacherUpdatePhotoDraft);
 
   if (!text && !photo) {
     alert('נא לכתוב הערה קצרה או לצרף תמונה לפני השליחה.');
@@ -1923,27 +1965,49 @@ async function submitTeacherTicketUpdate(e) {
   startUndoWindow(snap, label);
 }
 
+function buildTicketPhotosStripHtml(t, sizeCls = 'w-12 h-12 rounded-lg', showCaptions = false) {
+  if (!t) return '';
+  const beforeList = parsePhotoList(t.photo_before);
+  const afterList = parsePhotoList(t.photo_after);
+  if (!beforeList.length && !afterList.length) return '';
+
+  const tidAttr = escapeAttr(t.id);
+  let html = '<div class="flex gap-2 mt-2 flex-wrap">';
+  beforeList.forEach((src, i) => {
+    const lbl = beforeList.length > 1 ? `לפני ${i + 1}` : 'לפני';
+    html += showCaptions
+      ? `<div class="text-center">
+           <img onclick="event.stopPropagation(); openTicketPhotosLightbox('${tidAttr}', ${i})" src="${escapeAttr(src)}" class="${sizeCls} object-cover border border-slate-300 cursor-pointer shadow-2xs" title="${lbl}" />
+           <span class="block text-[9px] font-bold text-slate-500 mt-0.5">${lbl}</span>
+         </div>`
+      : `<div class="relative">
+           <img onclick="event.stopPropagation(); openTicketPhotosLightbox('${tidAttr}', ${i})" src="${escapeAttr(src)}" class="${sizeCls} object-cover border border-slate-300 cursor-pointer" title="${lbl}" />
+           ${beforeList.length > 1 ? `<span class="pointer-events-none absolute bottom-0.5 right-0.5 bg-slate-900/75 text-white text-[9px] font-extrabold px-1 rounded">${i + 1}</span>` : ''}
+         </div>`;
+  });
+  afterList.forEach((src, j) => {
+    const globalIdx = beforeList.length + j;
+    const lbl = afterList.length > 1 ? `אחרי ${j + 1} ✅` : 'אחרי ✅';
+    html += showCaptions
+      ? `<div class="text-center">
+           <img onclick="event.stopPropagation(); openTicketPhotosLightbox('${tidAttr}', ${globalIdx})" src="${escapeAttr(src)}" class="${sizeCls} object-cover border-2 border-emerald-500 cursor-pointer shadow-2xs" title="${lbl}" />
+           <span class="block text-[9px] font-extrabold text-emerald-700 mt-0.5">${lbl}</span>
+         </div>`
+      : `<div class="relative">
+           <img onclick="event.stopPropagation(); openTicketPhotosLightbox('${tidAttr}', ${globalIdx})" src="${escapeAttr(src)}" class="${sizeCls} object-cover border-2 border-emerald-500 cursor-pointer" title="${lbl}" />
+           ${afterList.length > 1 ? `<span class="pointer-events-none absolute bottom-0.5 right-0.5 bg-emerald-700/90 text-white text-[9px] font-extrabold px-1 rounded">${j + 1}</span>` : ''}
+         </div>`;
+  });
+  html += '</div>';
+  return html;
+}
+
 function renderTeacherTicketCardHtml(ot) {
   const isDone = ot.status === 'טופלה';
   const matsHtml = (ot.materials && ot.materials.length && ot.status !== 'ממתין לחלק')
     ? `<div class="flex flex-wrap gap-1 mt-1.5">${ot.materials.map(m => `<span class="text-[11px] ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300 font-extrabold' : 'bg-white text-slate-700 border border-slate-200 font-medium'} px-2 py-0.5 rounded-md">🔩 ${escapeHtml(m)}</span>`).join('')}</div>`
     : '';
-  const photosHtml = (ot.photo_before || ot.photo_after)
-    ? `<div class="flex gap-2 mt-2 flex-wrap">
-        ${ot.photo_before ? `
-          <div class="text-center">
-            <img onclick="openLightbox('${ot.photo_before}')" src="${ot.photo_before}" class="w-16 h-16 object-cover rounded-xl border border-slate-300 cursor-pointer shadow-2xs" title="תמונת לפני" />
-            <span class="block text-[9px] font-bold text-slate-500 mt-0.5">לפני</span>
-          </div>
-        ` : ''}
-        ${ot.photo_after ? `
-          <div class="text-center">
-            <img onclick="openLightbox('${ot.photo_after}')" src="${ot.photo_after}" class="w-16 h-16 object-cover rounded-xl border-2 border-emerald-500 cursor-pointer shadow-2xs" title="תמונת אחרי" />
-            <span class="block text-[9px] font-extrabold text-emerald-700 mt-0.5">אחרי ✅</span>
-          </div>
-        ` : ''}
-      </div>`
-    : '';
+  const photosHtml = buildTicketPhotosStripHtml(ot, 'w-16 h-16 rounded-xl', true);
   const updatesStripHtml = buildBuildingUpdatesStripHtml(ot.id, true);
 
   return `
@@ -2456,8 +2520,8 @@ function openCompletionCardForActiveWorkTicket() {
     status: workDraftStatus,
     assigned_to: (assignedEl && assignedEl.value) ? assignedEl.value : t.assigned_to,
     materials: workDraftMaterials,
-    photo_before: workDraftBefore,
-    photo_after: workDraftAfter,
+    photo_before: serializePhotoList(workDraftBefore),
+    photo_after: serializePhotoList(workDraftAfter),
     notes: notesEl ? notesEl.value.trim() : (t.notes || '')
   };
   openCompletionCardModal(t.id, draftTicket);
@@ -2545,7 +2609,7 @@ function syncCompletionCardControlsUi(resetSummaryText = false) {
     }
   }
 
-  const hasAnyPhoto = list.some(t => Boolean(t.photo_before || t.photo_after));
+  const hasAnyPhoto = list.some(t => hasTicketAnyPhoto(t));
   if (showPhotosCb) {
     if (resetSummaryText) showPhotosCb.checked = hasAnyPhoto;
     showPhotosCb.disabled = !hasAnyPhoto;
@@ -2655,7 +2719,7 @@ function renderCcMultiPicker() {
   listEl.innerHTML = shown.map(t => {
     const idStr = String(t.id);
     const checked = selectedIds.has(idStr);
-    const hasPic = Boolean(t.photo_before || t.photo_after);
+    const hasPic = hasTicketAnyPhoto(t);
     return `
       <div onclick="toggleCcPickerTicket('${escapeAttr(idStr)}')" class="p-2 rounded-xl border-2 cursor-pointer transition flex items-start gap-2 ${checked ? 'bg-white border-teal-600 shadow-2xs' : 'bg-white/70 border-slate-200 hover:border-teal-300'}">
         <input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleCcPickerTicket('${escapeAttr(idStr)}')" class="mt-0.5 w-4 h-4 accent-teal-700 shrink-0 cursor-pointer" />
@@ -2859,14 +2923,19 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
   const includePhotos = Boolean(document.getElementById('ccShowPhotosToggle')?.checked);
   const includeMats = Boolean(document.getElementById('ccShowMaterialsToggle')?.checked);
 
-  const [logoImg, beforeImg, afterImg] = await Promise.all([
+  const beforeSrcs = includePhotos ? parsePhotoList(t.photo_before) : [];
+  const afterSrcs = includePhotos ? parsePhotoList(t.photo_after) : [];
+
+  const [logoImg, beforeImgsRaw, afterImgsRaw] = await Promise.all([
     loadImageSafeForCanvas('https://mmmiki10.github.io/perach/icon-512.png'),
-    (includePhotos && t.photo_before) ? loadImageSafeForCanvas(t.photo_before) : Promise.resolve(null),
-    (includePhotos && t.photo_after) ? loadImageSafeForCanvas(t.photo_after) : Promise.resolve(null)
+    Promise.all(beforeSrcs.map(src => loadImageSafeForCanvas(src))),
+    Promise.all(afterSrcs.map(src => loadImageSafeForCanvas(src)))
   ]);
+  const beforeImgs = beforeImgsRaw.filter(Boolean);
+  const afterImgs = afterImgsRaw.filter(Boolean);
 
   if (seq !== _ccRenderSeq) {
-    [logoImg, beforeImg, afterImg].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+    [logoImg, ...beforeImgs, ...afterImgs].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
     return;
   }
 
@@ -2889,10 +2958,22 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
   measureCtx.font = '700 24px Heebo, Arial, sans-serif';
   const matsLines = cleanMats.length ? wrapCanvasTextLines(measureCtx, cleanMats.join(' • '), INNER_W - 76, 3) : [];
 
-  const hasBefore = Boolean(beforeImg);
-  const hasAfter = Boolean(afterImg);
+  const hasBefore = beforeImgs.length > 0;
+  const hasAfter = afterImgs.length > 0;
   const hasAnyPhoto = hasBefore || hasAfter;
-  const photoBlockH = hasAnyPhoto ? (hasBefore && hasAfter ? 420 : 480) : 0;
+  const isStackedMultiPhoto = hasBefore && hasAfter && (beforeImgs.length > 1 || afterImgs.length > 1);
+  const calcGroupBoxH = (cnt) => (cnt === 1 ? 390 : (cnt === 2 ? 360 : 310));
+  let photoBlockH = 0;
+  if (hasAnyPhoto) {
+    if (isStackedMultiPhoto) {
+      photoBlockH = calcGroupBoxH(beforeImgs.length) + 20 + calcGroupBoxH(afterImgs.length);
+    } else if (hasBefore && hasAfter) {
+      photoBlockH = 420;
+    } else {
+      const onlyCnt = hasAfter ? afterImgs.length : beforeImgs.length;
+      photoBlockH = onlyCnt === 1 ? 480 : (onlyCnt === 2 ? 400 : 340);
+    }
+  }
 
   const headerH = 210;
   const instCardH = 148;
@@ -3044,9 +3125,55 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
 
   y += faultCardH + 24;
 
-  // 3. Before / After Photos Showcase
+  // 3. Before / After Photos Showcase (Supports 1-3 Before & 1-3 After)
+  const drawPhotoGroupCard = (imgs, boxY, boxH, isAfter, titleText) => {
+    c.fillStyle = isAfter ? '#ecfdf5' : '#ffffff';
+    drawRoundedRectPath(c, PAD, boxY, INNER_W, boxH, 24);
+    c.fill();
+    c.strokeStyle = isAfter ? '#10b981' : '#cbd5e1';
+    c.lineWidth = isAfter ? 3 : 2;
+    drawRoundedRectPath(c, PAD, boxY, INNER_W, boxH, 24);
+    c.stroke();
+
+    c.fillStyle = isAfter ? '#047857' : '#334155';
+    c.font = '800 24px Heebo, Arial, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(titleText, W / 2, boxY + 15);
+
+    const innerPad = 14;
+    const gap = 14;
+    const areaX = PAD + innerPad;
+    const areaY = boxY + 54;
+    const areaW = INNER_W - innerPad * 2;
+    const areaH = boxH - 68;
+    const n = imgs.length;
+    const tileW = (areaW - gap * (n - 1)) / n;
+
+    // Draw right-to-left so photo #1 appears on the right in RTL layout
+    imgs.forEach((im, idx) => {
+      const tileX = areaX + (n - 1 - idx) * (tileW + gap);
+      drawImageCoverRounded(c, im, tileX, areaY, tileW, areaH, 16);
+      if (n > 1) {
+        c.fillStyle = isAfter ? 'rgba(4, 120, 87, 0.88)' : 'rgba(15, 23, 42, 0.76)';
+        drawRoundedRectPath(c, tileX + tileW - 42, areaY + 10, 32, 30, 10);
+        c.fill();
+        c.fillStyle = '#ffffff';
+        c.font = '800 18px Heebo, Arial, sans-serif';
+        c.textAlign = 'center';
+        c.fillText(String(idx + 1), tileX + tileW - 26, areaY + 15);
+      }
+    });
+  };
+
   if (hasAnyPhoto) {
-    if (hasBefore && hasAfter) {
+    if (isStackedMultiPhoto) {
+      const bBoxH = calcGroupBoxH(beforeImgs.length);
+      const aBoxH = calcGroupBoxH(afterImgs.length);
+      const bLbl = beforeImgs.length > 1 ? `לפני התיקון (${beforeImgs.length} תמונות)` : 'לפני התיקון';
+      const aLbl = afterImgs.length > 1 ? `אחרי התיקון ✓ (${afterImgs.length} תמונות)` : 'אחרי התיקון ✓';
+      drawPhotoGroupCard(beforeImgs, y, bBoxH, false, bLbl);
+      drawPhotoGroupCard(afterImgs, y + bBoxH + 20, aBoxH, true, aLbl);
+    } else if (hasBefore && hasAfter) {
       const gap = 24;
       const boxW = (INNER_W - gap) / 2;
       const boxH = photoBlockH;
@@ -3056,7 +3183,7 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
       c.fillStyle = '#ffffff';
       drawRoundedRectPath(c, rightX, y, boxW, boxH, 24);
       c.fill();
-      drawImageCoverRounded(c, beforeImg, rightX + 10, y + 54, boxW - 20, boxH - 64, 18);
+      drawImageCoverRounded(c, beforeImgs[0], rightX + 10, y + 54, boxW - 20, boxH - 64, 18);
       c.strokeStyle = '#cbd5e1';
       c.lineWidth = 2;
       drawRoundedRectPath(c, rightX, y, boxW, boxH, 24);
@@ -3070,7 +3197,7 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
       c.fillStyle = '#ecfdf5';
       drawRoundedRectPath(c, leftX, y, boxW, boxH, 24);
       c.fill();
-      drawImageCoverRounded(c, afterImg, leftX + 10, y + 54, boxW - 20, boxH - 64, 18);
+      drawImageCoverRounded(c, afterImgs[0], leftX + 10, y + 54, boxW - 20, boxH - 64, 18);
       c.strokeStyle = '#10b981';
       c.lineWidth = 3;
       drawRoundedRectPath(c, leftX, y, boxW, boxH, 24);
@@ -3081,21 +3208,12 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
       c.textAlign = 'center';
       c.fillText('אחרי התיקון ✓', leftX + boxW / 2, y + 16);
     } else {
-      const singleImg = hasAfter ? afterImg : beforeImg;
+      const onlyImgs = hasAfter ? afterImgs : beforeImgs;
       const isAfterOnly = hasAfter;
-      c.fillStyle = isAfterOnly ? '#ecfdf5' : '#ffffff';
-      drawRoundedRectPath(c, PAD, y, INNER_W, photoBlockH, 24);
-      c.fill();
-      drawImageCoverRounded(c, singleImg, PAD + 12, y + 56, INNER_W - 24, photoBlockH - 68, 18);
-      c.strokeStyle = isAfterOnly ? '#10b981' : '#cbd5e1';
-      c.lineWidth = isAfterOnly ? 3 : 2;
-      drawRoundedRectPath(c, PAD, y, INNER_W, photoBlockH, 24);
-      c.stroke();
-
-      c.fillStyle = isAfterOnly ? '#047857' : '#334155';
-      c.font = '800 25px Heebo, Arial, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(isAfterOnly ? 'תיעוד לאחר ביצוע התיקון ✓' : 'תיעוד התקלה בשטח', W / 2, y + 16);
+      const titleLbl = isAfterOnly
+        ? (onlyImgs.length > 1 ? `תיעוד לאחר ביצוע התיקון ✓ (${onlyImgs.length} תמונות)` : 'תיעוד לאחר ביצוע התיקון ✓')
+        : (onlyImgs.length > 1 ? `תיעוד התקלה בשטח (${onlyImgs.length} תמונות)` : 'תיעוד התקלה בשטח');
+      drawPhotoGroupCard(onlyImgs, y, photoBlockH, isAfterOnly, titleLbl);
     }
     y += photoBlockH + 26;
   }
@@ -3161,7 +3279,7 @@ async function renderSingleTicketCompletionCard(t, seq, canvas, loadingEl, previ
   c.textAlign = 'left';
   c.fillText(`${t.id}  |  ${dateLabel}`, PAD, totalH - footerH + 30);
 
-  [logoImg, beforeImg, afterImg].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+  [logoImg, ...beforeImgs, ...afterImgs].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
   exportCompletionCardCanvas(canvas, seq, loadingEl, previewImg);
 }
 
@@ -3173,16 +3291,17 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
 
   const logoPromise = loadImageSafeForCanvas('https://mmmiki10.github.io/perach/icon-512.png');
   const photoPromises = ticketList.map(t => Promise.all([
-    (includePhotos && t.photo_before) ? loadImageSafeForCanvas(t.photo_before) : Promise.resolve(null),
-    (includePhotos && t.photo_after) ? loadImageSafeForCanvas(t.photo_after) : Promise.resolve(null)
+    includePhotos ? Promise.all(parsePhotoList(t.photo_before).map(src => loadImageSafeForCanvas(src))) : Promise.resolve([]),
+    includePhotos ? Promise.all(parsePhotoList(t.photo_after).map(src => loadImageSafeForCanvas(src))) : Promise.resolve([])
   ]));
 
-  const [logoImg, photosPerTicket] = await Promise.all([logoPromise, Promise.all(photoPromises)]);
+  const [logoImg, photosPerTicketRaw] = await Promise.all([logoPromise, Promise.all(photoPromises)]);
+  const photosPerTicket = photosPerTicketRaw.map(([bArr, aArr]) => [bArr.filter(Boolean), aArr.filter(Boolean)]);
 
   const revokeAll = () => {
     if (logoImg && logoImg._objectUrlToRevoke) URL.revokeObjectURL(logoImg._objectUrlToRevoke);
-    photosPerTicket.forEach(pair => {
-      pair.forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
+    photosPerTicket.forEach(([bArr, aArr]) => {
+      [...bArr, ...aArr].forEach(im => { if (im && im._objectUrlToRevoke) URL.revokeObjectURL(im._objectUrlToRevoke); });
     });
   };
 
@@ -3201,15 +3320,16 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
   const count = ticketList.length;
   const doneCount = ticketList.filter(t => t.status === 'טופלה').length;
   const allDone = doneCount === count;
-  const ticketsWithPhotosCount = photosPerTicket.filter(([b, a]) => b || a).length;
-  const rowPhotoH = ticketsWithPhotosCount > 6 ? 185 : 230;
+  const ticketsWithPhotosCount = photosPerTicket.filter(([bArr, aArr]) => bArr.length > 0 || aArr.length > 0).length;
+  const rowPhotoH = ticketsWithPhotosCount > 6 ? 180 : 220;
 
   // Pre-measure every ticket row cleanly
   const rowSpecs = ticketList.map((t, idx) => {
     const ctx = resolveTicketContext(t);
     const stVis = getStatusVisualForCanvas(t.status);
-    const [bImg, aImg] = photosPerTicket[idx];
-    const hasPhoto = Boolean(bImg || aImg);
+    const [bImgs, aImgs] = photosPerTicket[idx];
+    const hasPhoto = bImgs.length > 0 || aImgs.length > 0;
+    const isTwoPhotoRows = bImgs.length > 0 && aImgs.length > 0 && (bImgs.length > 1 || aImgs.length > 1);
 
     measureCtx.font = '800 20px Heebo, Arial, sans-serif';
     const stPillW = measureCtx.measureText(stVis.text).width + 30;
@@ -3233,10 +3353,10 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
     if (!instInfo.isSingleInstitution) h += 28;
     if (noteLines.length) h += 10 + (noteLines.length * 30);
     if (matLines.length) h += 8 + (matLines.length * 28);
-    if (hasPhoto) h += 14 + rowPhotoH;
+    if (hasPhoto) h += 14 + (isTwoPhotoRows ? (rowPhotoH * 2 + 12) : rowPhotoH);
     h += 18; // bottom pad
 
-    return { t, ctx, stVis, stPillW, titleLines, noteLines, matLines, bImg, aImg, hasPhoto, h };
+    return { t, ctx, stVis, stPillW, titleLines, noteLines, matLines, bImgs, aImgs, hasPhoto, isTwoPhotoRows, h };
   });
 
   measureCtx.font = '600 26px Heebo, Arial, sans-serif';
@@ -3350,7 +3470,7 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
 
   // Numbered Ticket Cards
   rowSpecs.forEach((spec, idx) => {
-    const { t, ctx, stVis, stPillW, titleLines, noteLines, matLines, bImg, aImg, hasPhoto, h } = spec;
+    const { t, ctx, stVis, stPillW, titleLines, noteLines, matLines, bImgs, aImgs, hasPhoto, isTwoPhotoRows, h } = spec;
 
     // Card Background
     c.fillStyle = '#ffffff';
@@ -3444,24 +3564,53 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
       });
     }
 
-    // Compact Before/After Photos Strip
+    // Compact Before/After Photos Strip (Supports 1-3 Before & 1-3 After)
     if (hasPhoto) {
       curY += 12;
       const stripX = PAD + 24;
       const stripW = INNER_W - 54;
-      if (bImg && aImg) {
+
+      const drawStripRow = (imgs, rowY, isAfter) => {
+        const n = imgs.length;
+        const gap = 12;
+        const tileW = (stripW - gap * (n - 1)) / n;
+        imgs.forEach((im, i) => {
+          const tileX = stripX + (n - 1 - i) * (tileW + gap);
+          drawImageCoverRounded(c, im, tileX, rowY, tileW, rowPhotoH, 14);
+          c.strokeStyle = isAfter ? '#10b981' : '#cbd5e1';
+          c.lineWidth = isAfter ? 2.5 : 2;
+          drawRoundedRectPath(c, tileX, rowY, tileW, rowPhotoH, 14);
+          c.stroke();
+
+          const tagLbl = isAfter
+            ? (n > 1 ? `אחרי ${i + 1} ✓` : 'אחרי התיקון ✓')
+            : (n > 1 ? `לפני ${i + 1}` : 'לפני התיקון');
+          c.font = '800 17px Heebo, Arial, sans-serif';
+          const tagW = c.measureText(tagLbl).width + 22;
+          c.fillStyle = isAfter ? 'rgba(4, 120, 87, 0.9)' : 'rgba(15, 23, 42, 0.78)';
+          drawRoundedRectPath(c, tileX + tileW - tagW - 10, rowY + 10, tagW, 28, 9);
+          c.fill();
+          c.fillStyle = '#ffffff';
+          c.textAlign = 'center';
+          c.fillText(tagLbl, tileX + tileW - tagW / 2 - 10, rowY + 15);
+        });
+      };
+
+      if (isTwoPhotoRows) {
+        drawStripRow(bImgs, curY, false);
+        drawStripRow(aImgs, curY + rowPhotoH + 12, true);
+      } else if (bImgs.length === 1 && aImgs.length === 1) {
         const gap = 16;
         const halfW = (stripW - gap) / 2;
         const rightBoxX = stripX + halfW + gap;
         const leftBoxX = stripX;
 
-        drawImageCoverRounded(c, bImg, rightBoxX, curY, halfW, rowPhotoH, 14);
+        drawImageCoverRounded(c, bImgs[0], rightBoxX, curY, halfW, rowPhotoH, 14);
         c.strokeStyle = '#cbd5e1';
         c.lineWidth = 2;
         drawRoundedRectPath(c, rightBoxX, curY, halfW, rowPhotoH, 14);
         c.stroke();
 
-        // Label tag "לפני"
         c.fillStyle = 'rgba(15, 23, 42, 0.78)';
         drawRoundedRectPath(c, rightBoxX + halfW - 86, curY + 10, 76, 30, 10);
         c.fill();
@@ -3470,13 +3619,12 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
         c.textAlign = 'center';
         c.fillText('לפני', rightBoxX + halfW - 48, curY + 15);
 
-        drawImageCoverRounded(c, aImg, leftBoxX, curY, halfW, rowPhotoH, 14);
+        drawImageCoverRounded(c, aImgs[0], leftBoxX, curY, halfW, rowPhotoH, 14);
         c.strokeStyle = '#10b981';
         c.lineWidth = 2.5;
         drawRoundedRectPath(c, leftBoxX, curY, halfW, rowPhotoH, 14);
         c.stroke();
 
-        // Label tag "אחרי ✓"
         c.fillStyle = 'rgba(4, 120, 87, 0.9)';
         drawRoundedRectPath(c, leftBoxX + halfW - 96, curY + 10, 86, 30, 10);
         c.fill();
@@ -3485,23 +3633,8 @@ async function renderMultiTicketCompletionCard(ticketList, seq, canvas, loadingE
         c.textAlign = 'center';
         c.fillText('אחרי ✓', leftBoxX + halfW - 53, curY + 15);
       } else {
-        const singleImg = aImg || bImg;
-        const isAfter = Boolean(aImg);
-        drawImageCoverRounded(c, singleImg, stripX, curY, stripW, rowPhotoH, 14);
-        c.strokeStyle = isAfter ? '#10b981' : '#cbd5e1';
-        c.lineWidth = isAfter ? 2.5 : 2;
-        drawRoundedRectPath(c, stripX, curY, stripW, rowPhotoH, 14);
-        c.stroke();
-
-        const tagLbl = isAfter ? 'אחרי התיקון ✓' : 'לפני התיקון';
-        const tagW = isAfter ? 142 : 126;
-        c.fillStyle = isAfter ? 'rgba(4, 120, 87, 0.9)' : 'rgba(15, 23, 42, 0.78)';
-        drawRoundedRectPath(c, stripX + stripW - tagW - 10, curY + 10, tagW, 30, 10);
-        c.fill();
-        c.fillStyle = '#ffffff';
-        c.font = '800 18px Heebo, Arial, sans-serif';
-        c.textAlign = 'center';
-        c.fillText(tagLbl, stripX + stripW - tagW / 2 - 10, curY + 15);
+        const onlyImgs = aImgs.length ? aImgs : bImgs;
+        drawStripRow(onlyImgs, curY, aImgs.length > 0);
       }
     }
 
@@ -4074,12 +4207,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                       ? `<div class="flex flex-wrap gap-1 mt-1.5">${t.materials.map(m => `<span class="text-[11px] ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300 font-extrabold' : 'bg-slate-100 text-slate-700 font-medium'} px-2 py-0.5 rounded-md">🔩 ${escapeHtml(m)}</span>`).join('')}</div>`
                       : '';
 
-                    const photosHtml = (t.photo_before || t.photo_after)
-                      ? `<div class="flex gap-2 mt-2">
-                          ${t.photo_before ? `<img onclick="openLightbox('${t.photo_before}')" src="${t.photo_before}" class="w-12 h-12 object-cover rounded-lg border border-slate-300 cursor-pointer" title="לפני" />` : ''}
-                          ${t.photo_after ? `<img onclick="openLightbox('${t.photo_after}')" src="${t.photo_after}" class="w-12 h-12 object-cover rounded-lg border-2 border-emerald-500 cursor-pointer" title="אחרי" />` : ''}
-                        </div>`
-                      : '';
+                    const photosHtml = buildTicketPhotosStripHtml(t, 'w-12 h-12 rounded-lg', false);
 
                     const directStatusHtml = buildDirectStatusControlsHtml(t);
 
@@ -4101,7 +4229,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                             </select>
                           </div>
                           <div class="mr-auto flex items-center gap-1.5">
-                            ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? `<button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" title="כרטיס סגירת עבודה ממותג לשליחה" class="bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 text-[11px] font-bold px-2 py-1 rounded-lg">🖼️</button>` : ''}
+                            ${(t.status === 'טופלה' || hasTicketAnyPhoto(t)) ? `<button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" title="כרטיס סגירת עבודה ממותג לשליחה" class="bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 text-[11px] font-bold px-2 py-1 rounded-lg">🖼️</button>` : ''}
                             <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold px-2 py-1 rounded-lg">💬</button>
                             <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg">עריכה מלאה</button>
                           </div>
@@ -4111,7 +4239,7 @@ function renderGroupedTickets(ticketList, isLeadMode = false, sortMode = 'priori
                         <div class="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-200/70">
                           <span class="text-[11px] font-bold text-slate-500">👷 משויך ל: ${escapeHtml(t.assigned_to)}</span>
                           <div class="flex items-center gap-1.5">
-                            ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? `<button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" title="כרטיס סגירת עבודה ממותג לשליחה" class="bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">🖼️</button>` : ''}
+                            ${(t.status === 'טופלה' || hasTicketAnyPhoto(t)) ? `<button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" title="כרטיס סגירת עבודה ממותג לשליחה" class="bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">🖼️</button>` : ''}
                             <button type="button" onclick="event.stopPropagation(); shareTicketWhatsAppById('${escapeAttr(t.id)}')" title="שלח סיכום בוואטסאפ" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold py-1.5 px-2.5 rounded-xl">💬</button>
                             <button onclick="openWorkModal('${t.id}')" class="bg-teal-700 hover:bg-teal-800 active:scale-95 text-white font-bold text-xs py-1.5 px-3 rounded-xl flex items-center gap-1 shadow-sm transition">
                               <span>🛠️</span>
@@ -4252,12 +4380,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
       ? `<div class="flex flex-wrap gap-1 mt-2">${t.materials.map(m => `<span class="text-[11px] ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300 font-extrabold' : 'bg-slate-100 text-slate-700 font-medium'} px-2 py-0.5 rounded-md">🔩 ${escapeHtml(m)}</span>`).join('')}</div>`
       : '';
 
-    const photosHtml = (t.photo_before || t.photo_after)
-      ? `<div class="flex gap-2 mt-2.5">
-          ${t.photo_before ? `<img onclick="openLightbox('${t.photo_before}')" src="${t.photo_before}" class="w-14 h-14 object-cover rounded-lg border border-slate-300 cursor-pointer" title="לפני" />` : ''}
-          ${t.photo_after ? `<img onclick="openLightbox('${t.photo_after}')" src="${t.photo_after}" class="w-14 h-14 object-cover rounded-lg border-2 border-emerald-500 cursor-pointer" title="אחרי" />` : ''}
-        </div>`
-      : '';
+    const photosHtml = buildTicketPhotosStripHtml(t, 'w-14 h-14 rounded-lg', false);
 
     const directStatusHtml = buildDirectStatusControlsHtml(t);
 
@@ -4315,7 +4438,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
           </div>
         ` : ''}
 
-        <div class="grid ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 mt-3 pt-2.5 border-t border-slate-100">
+        <div class="grid ${(t.status === 'טופלה' || hasTicketAnyPhoto(t)) ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 mt-3 pt-2.5 border-t border-slate-100">
           <a href="${nav.wazeUrl}" target="_blank" class="bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-sky-200/80 transition">
             <span>🧭</span>
             <span>Waze</span>
@@ -4324,7 +4447,7 @@ function renderFlatTickets(ticketList, isLeadMode = false, sortMode = 'priority_
             <span>💬</span>
             <span>וואטסאפ</span>
           </button>
-          ${(t.status === 'טופלה' || t.photo_before || t.photo_after) ? `
+          ${(t.status === 'טופלה' || hasTicketAnyPhoto(t)) ? `
             <button type="button" onclick="event.stopPropagation(); openCompletionCardModal('${escapeAttr(t.id)}')" class="bg-teal-50 hover:bg-teal-100 text-teal-900 font-bold text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 border border-teal-200 transition">
               <span>🖼️</span>
               <span>כרטיס</span>
@@ -5821,41 +5944,89 @@ function openNewTicketForGarden(gardenId, fallbackLabel, fallbackTown, fallbackR
 }
 
 function compressImageFileToDataUrl(file, callback) {
-  if (!file) return;
+  if (!file) {
+    if (typeof callback === 'function') callback('');
+    return;
+  }
   const reader = new FileReader();
+  reader.onerror = function() {
+    if (typeof callback === 'function') callback('');
+  };
   reader.onload = function(e) {
     const img = new Image();
+    img.onerror = function() {
+      if (typeof callback === 'function') callback('');
+    };
     img.onload = function() {
-      const canvas = document.createElement('canvas');
-      const MAX_WIDTH = 1024;
-      let width = img.width;
-      let height = img.height;
-      if (width > MAX_WIDTH) {
-        height = Math.round((height * MAX_WIDTH) / width);
-        width = MAX_WIDTH;
+      try {
+        const canvas = document.createElement('canvas');
+        const MAX_WIDTH = 1024;
+        let width = img.width;
+        let height = img.height;
+        if (width > MAX_WIDTH) {
+          height = Math.round((height * MAX_WIDTH) / width);
+          width = MAX_WIDTH;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        callback(canvas.toDataURL('image/jpeg', 0.72));
+      } catch (err) {
+        callback('');
       }
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, width, height);
-      callback(canvas.toDataURL('image/jpeg', 0.72));
     };
     img.src = e.target.result;
   };
   reader.readAsDataURL(file);
 }
 
-function handleNewTicketPhotoUpload(event) {
-  const file = event.target.files && event.target.files[0];
-  if (!file) return;
-  compressImageFileToDataUrl(file, (compressedDataUrl) => {
-    newTicketPhotoBefore = compressedDataUrl;
-    renderNewTicketPhotoPreview();
+function compressImageFilePromise(file) {
+  return new Promise(resolve => {
+    compressImageFileToDataUrl(file, dataUrl => resolve(dataUrl || ''));
   });
 }
 
+async function compressFilesListToDataUrls(files) {
+  const results = [];
+  for (let i = 0; i < files.length; i++) {
+    const dataUrl = await compressImageFilePromise(files[i]);
+    if (dataUrl) results.push(dataUrl);
+  }
+  return results;
+}
+
+async function handleNewTicketPhotoUpload(event) {
+  const files = Array.from((event.target && event.target.files) || []);
+  if (event.target) event.target.value = '';
+  if (!files.length) return;
+
+  const remaining = MAX_PHOTOS_PER_SLOT - newTicketPhotoBefore.length;
+  if (remaining <= 0) {
+    alert(`ניתן לצרף עד ${MAX_PHOTOS_PER_SLOT} תמונות. כדי להוסיף אחרת, הסר אחת מהתמונות הקיימות.`);
+    return;
+  }
+  const toProcess = files.slice(0, remaining);
+  const compressed = await compressFilesListToDataUrls(toProcess);
+  compressed.forEach(url => {
+    if (newTicketPhotoBefore.length < MAX_PHOTOS_PER_SLOT) {
+      newTicketPhotoBefore.push(url);
+    }
+  });
+  renderNewTicketPhotoPreview();
+  if (files.length > remaining) {
+    alert(`ניתן לצרף עד ${MAX_PHOTOS_PER_SLOT} תמונות (נשמרו ${newTicketPhotoBefore.length} מתוך ${MAX_PHOTOS_PER_SLOT}).`);
+  }
+}
+
+function removeNewTicketPhoto(idx) {
+  if (idx < 0 || idx >= newTicketPhotoBefore.length) return;
+  newTicketPhotoBefore.splice(idx, 1);
+  renderNewTicketPhotoPreview();
+}
+
 function clearNewTicketPhoto() {
-  newTicketPhotoBefore = '';
+  newTicketPhotoBefore = [];
   const camInp = document.getElementById('ntPhotoCameraInput');
   const galInp = document.getElementById('ntPhotoGalleryInput');
   if (camInp) camInp.value = '';
@@ -5866,12 +6037,34 @@ function clearNewTicketPhoto() {
 function renderNewTicketPhotoPreview() {
   const previewEl = document.getElementById('ntPhotoPreview');
   const clearBtn = document.getElementById('ntClearPhotoBtn');
+  const countBadge = document.getElementById('ntPhotoCountBadge');
+  const actionsRow = document.getElementById('ntPhotoActionsRow');
+  const count = newTicketPhotoBefore.length;
+
+  if (countBadge) {
+    countBadge.textContent = `(${count}/${MAX_PHOTOS_PER_SLOT})`;
+    countBadge.className = count >= MAX_PHOTOS_PER_SLOT
+      ? 'text-[11px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded-md'
+      : 'text-[11px] font-extrabold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded-md';
+  }
+  if (actionsRow) {
+    actionsRow.classList.toggle('opacity-50', count >= MAX_PHOTOS_PER_SLOT);
+  }
   if (!previewEl) return;
-  if (newTicketPhotoBefore) {
-    previewEl.innerHTML = `<img onclick="openLightbox('${newTicketPhotoBefore}')" src="${newTicketPhotoBefore}" alt="תמונת תקלה" class="max-h-40 mx-auto object-cover rounded-xl border border-slate-300 shadow-sm cursor-pointer" />`;
+  if (count > 0) {
+    previewEl.innerHTML = `
+      <div class="grid grid-cols-3 gap-2 mt-1">
+        ${newTicketPhotoBefore.map((src, idx) => `
+          <div class="relative">
+            <img onclick="openDraftLightbox('newTicket', ${idx})" src="${src}" alt="תמונת תקלה ${idx + 1}" class="w-full h-24 object-cover rounded-xl border border-slate-300 shadow-2xs cursor-pointer" />
+            <button type="button" onclick="event.stopPropagation(); removeNewTicketPhoto(${idx})" title="הסר תמונה" class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold flex items-center justify-center shadow">✕</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
     if (clearBtn) clearBtn.classList.remove('hidden');
   } else {
-    previewEl.innerHTML = '<span class="text-[11px] text-slate-400">ניתן לצלם ישירות או לבחור תמונה קיימת מהמכשיר</span>';
+    previewEl.innerHTML = '<span class="text-[11px] text-slate-400">ניתן לצלם או לבחור עד 3 תמונות (כל צילום נוסף מצטרף לקיימות)</span>';
     if (clearBtn) clearBtn.classList.add('hidden');
   }
 }
@@ -5995,7 +6188,7 @@ async function submitNewTicket(e) {
     status: 'פתוחה',
     assigned_to: assignedTo,
     materials: [],
-    photo_before: newTicketPhotoBefore || '',
+    photo_before: serializePhotoList(newTicketPhotoBefore),
     photo_after: '',
     notes: '',
     created_at: new Date().toISOString()
@@ -6031,8 +6224,12 @@ function openWorkModal(ticketId) {
   workDraftStatus = t.status || 'פתוחה';
   workDraftPriority = t.priority || 'רגילה';
   workDraftMaterials = [...(t.materials || [])];
-  workDraftBefore = t.photo_before || '';
-  workDraftAfter = t.photo_after || '';
+  workDraftBefore = parsePhotoList(t.photo_before);
+  workDraftAfter = parsePhotoList(t.photo_after);
+  ['wmBeforeCameraInput', 'wmBeforeGalleryInput', 'wmAfterCameraInput', 'wmAfterGalleryInput'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
 
   const ctx = resolveTicketContext(t);
   const nav = buildNavigationInfo(ctx.garden, t.kindergarten, ctx.town);
@@ -7024,43 +7221,92 @@ function addCustomMaterial() {
   renderMaterialChips();
 }
 
-function handlePhotoUpload(event, type) {
-  const file = event.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = function(e) {
-    const img = new Image();
-    img.onload = function() {
-      const canvas = document.createElement('canvas');
-      const MAX_WIDTH = 1024;
-      let width = img.width;
-      let height = img.height;
-      if (width > MAX_WIDTH) {
-        height = Math.round((height * MAX_WIDTH) / width);
-        width = MAX_WIDTH;
-      }
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, width, height);
-      const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.72);
-      if (type === 'before') workDraftBefore = compressedDataUrl;
-      if (type === 'after') workDraftAfter = compressedDataUrl;
-      renderPhotoPreviews();
-    };
-    img.src = e.target.result;
-  };
-  reader.readAsDataURL(file);
+async function handlePhotoUpload(event, type) {
+  const files = Array.from((event.target && event.target.files) || []);
+  if (event.target) event.target.value = '';
+  if (!files.length) return;
+
+  const targetArr = (type === 'after') ? workDraftAfter : workDraftBefore;
+  const remaining = MAX_PHOTOS_PER_SLOT - targetArr.length;
+  if (remaining <= 0) {
+    const sideLabel = type === 'after' ? 'אחרי' : 'לפני';
+    alert(`ניתן לצרף עד ${MAX_PHOTOS_PER_SLOT} תמונות ${sideLabel}. כדי להוסיף תמונה חדשה, הסר אחת מהקיימות.`);
+    return;
+  }
+
+  const toProcess = files.slice(0, remaining);
+  const compressed = await compressFilesListToDataUrls(toProcess);
+  compressed.forEach(url => {
+    if (targetArr.length < MAX_PHOTOS_PER_SLOT) {
+      targetArr.push(url);
+    }
+  });
+  renderPhotoPreviews();
+
+  if (files.length > remaining) {
+    const sideLabel = type === 'after' ? 'אחרי' : 'לפני';
+    alert(`ניתן לצרף עד ${MAX_PHOTOS_PER_SLOT} תמונות ${sideLabel} (נשמרו ${targetArr.length} מתוך ${MAX_PHOTOS_PER_SLOT}).`);
+  }
+}
+
+function removeWorkPhoto(type, idx) {
+  const targetArr = (type === 'after') ? workDraftAfter : workDraftBefore;
+  if (idx < 0 || idx >= targetArr.length) return;
+  targetArr.splice(idx, 1);
+  renderPhotoPreviews();
 }
 
 function renderPhotoPreviews() {
-  document.getElementById('previewBefore').innerHTML = workDraftBefore
-    ? `<img onclick="openLightbox('${workDraftBefore}')" src="${workDraftBefore}" class="w-full h-24 object-cover rounded-lg border border-slate-300 cursor-pointer" />`
-    : '<span class="text-[11px] text-slate-400">לא צולמה תמונה</span>';
+  const bCount = workDraftBefore.length;
+  const aCount = workDraftAfter.length;
 
-  document.getElementById('previewAfter').innerHTML = workDraftAfter
-    ? `<img onclick="openLightbox('${workDraftAfter}')" src="${workDraftAfter}" class="w-full h-24 object-cover rounded-lg border-2 border-emerald-500 cursor-pointer" />`
-    : '<span class="text-[11px] text-slate-400">לא צולמה תמונה</span>';
+  const bBadge = document.getElementById('wmBeforeCount');
+  if (bBadge) {
+    bBadge.textContent = `(${bCount}/${MAX_PHOTOS_PER_SLOT})`;
+    bBadge.className = bCount >= MAX_PHOTOS_PER_SLOT
+      ? 'text-[11px] font-extrabold text-teal-900 bg-teal-100 border border-teal-300 px-1.5 py-0.5 rounded-md'
+      : 'text-[11px] font-extrabold text-slate-700 bg-white border border-slate-300 px-1.5 py-0.5 rounded-md';
+  }
+  const aBadge = document.getElementById('wmAfterCount');
+  if (aBadge) {
+    aBadge.textContent = `(${aCount}/${MAX_PHOTOS_PER_SLOT})`;
+    aBadge.className = aCount >= MAX_PHOTOS_PER_SLOT
+      ? 'text-[11px] font-extrabold text-white bg-emerald-600 border border-emerald-700 px-1.5 py-0.5 rounded-md'
+      : 'text-[11px] font-extrabold text-emerald-800 bg-white border border-emerald-300 px-1.5 py-0.5 rounded-md';
+  }
+
+  const bActions = document.getElementById('wmBeforeActions');
+  if (bActions) bActions.classList.toggle('opacity-50', bCount >= MAX_PHOTOS_PER_SLOT);
+  const aActions = document.getElementById('wmAfterActions');
+  if (aActions) aActions.classList.toggle('opacity-50', aCount >= MAX_PHOTOS_PER_SLOT);
+
+  const prevB = document.getElementById('previewBefore');
+  if (prevB) {
+    prevB.innerHTML = bCount > 0
+      ? `<div class="grid grid-cols-3 gap-1.5 pt-1">
+          ${workDraftBefore.map((src, idx) => `
+            <div class="relative">
+              <img onclick="openDraftLightbox('work', ${idx})" src="${src}" alt="לפני ${idx + 1}" class="w-full h-16 sm:h-20 object-cover rounded-lg border border-slate-300 cursor-pointer" />
+              <button type="button" onclick="event.stopPropagation(); removeWorkPhoto('before', ${idx})" title="הסר תמונה" class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold flex items-center justify-center shadow">✕</button>
+            </div>
+          `).join('')}
+        </div>`
+      : '<span class="text-[11px] text-slate-400">לא צולמה תמונה</span>';
+  }
+
+  const prevA = document.getElementById('previewAfter');
+  if (prevA) {
+    prevA.innerHTML = aCount > 0
+      ? `<div class="grid grid-cols-3 gap-1.5 pt-1">
+          ${workDraftAfter.map((src, idx) => `
+            <div class="relative">
+              <img onclick="openDraftLightbox('work', ${bCount + idx})" src="${src}" alt="אחרי ${idx + 1}" class="w-full h-16 sm:h-20 object-cover rounded-lg border-2 border-emerald-500 cursor-pointer" />
+              <button type="button" onclick="event.stopPropagation(); removeWorkPhoto('after', ${idx})" title="הסר תמונה" class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold flex items-center justify-center shadow">✕</button>
+            </div>
+          `).join('')}
+        </div>`
+      : '<span class="text-[11px] text-slate-400">לא צולמה תמונה</span>';
+  }
 }
 
 async function saveWorkModal() {
@@ -7077,8 +7323,8 @@ async function saveWorkModal() {
     priority: isManagerMode() ? workDraftPriority : t.priority,
     assigned_to: isManagerMode() ? (document.getElementById('wmAssignedSelect').value || t.assigned_to) : t.assigned_to,
     materials: workDraftMaterials,
-    photo_before: workDraftBefore,
-    photo_after: workDraftAfter,
+    photo_before: serializePhotoList(workDraftBefore),
+    photo_after: serializePhotoList(workDraftAfter),
     notes: document.getElementById('wmNotes').value.trim()
   };
   const closedByVal = (workDraftStatus === 'טופלה')
@@ -7088,10 +7334,130 @@ async function saveWorkModal() {
   await saveTicket(updated, '', closedByVal);
 }
 
-function openLightbox(src) {
-  document.getElementById('lightboxImg').src = src;
-  document.getElementById('imageModal').classList.remove('hidden');
+// ==================== UPGRADED MULTI-PHOTO LIGHTBOX GALLERY ====================
+let lightboxGalleryItems = [];
+let lightboxCurrentIdx = 0;
+let _lightboxTouchStartX = 0;
+
+function renderLightboxCurrent() {
+  const imgEl = document.getElementById('lightboxImg');
+  const counterEl = document.getElementById('lightboxCounter');
+  const prevBtn = document.getElementById('lightboxPrevBtn');
+  const nextBtn = document.getElementById('lightboxNextBtn');
+  if (!imgEl || !lightboxGalleryItems.length) return;
+
+  const total = lightboxGalleryItems.length;
+  lightboxCurrentIdx = ((lightboxCurrentIdx % total) + total) % total;
+  const current = lightboxGalleryItems[lightboxCurrentIdx];
+  imgEl.src = current.src;
+
+  if (counterEl) {
+    const lbl = current.label ? `${current.label} • ` : '';
+    counterEl.textContent = `${lbl}${lightboxCurrentIdx + 1} / ${total}`;
+  }
+  const hasMultiple = total > 1;
+  if (prevBtn) prevBtn.classList.toggle('hidden', !hasMultiple);
+  if (nextBtn) nextBtn.classList.toggle('hidden', !hasMultiple);
 }
+
+function openLightboxGallery(items, startIndex = 0) {
+  const clean = (Array.isArray(items) ? items : [])
+    .map(it => typeof it === 'string' ? { src: it, label: 'תמונה' } : it)
+    .filter(it => it && it.src);
+  if (!clean.length) return;
+  lightboxGalleryItems = clean;
+  lightboxCurrentIdx = Math.max(0, Math.min(startIndex, clean.length - 1));
+  renderLightboxCurrent();
+  document.getElementById('imageModal')?.classList.remove('hidden');
+}
+
+function openLightbox(src, label = 'תמונה') {
+  if (!src) return;
+  openLightboxGallery([{ src, label }], 0);
+}
+
+function openTicketPhotosLightbox(ticketId, startIndex = 0) {
+  const t = tickets.find(x => String(x.id) === String(ticketId));
+  if (!t) return;
+  const items = [];
+  const beforeList = parsePhotoList(t.photo_before);
+  const afterList = parsePhotoList(t.photo_after);
+  beforeList.forEach((src, i) => items.push({ src, label: beforeList.length > 1 ? `לפני ${i + 1}` : 'לפני' }));
+  afterList.forEach((src, i) => items.push({ src, label: afterList.length > 1 ? `אחרי ${i + 1}` : 'אחרי' }));
+  const bmUpdates = getTicketBuildingUpdates(t.id);
+  bmUpdates.forEach((u, uIdx) => {
+    const uPhotos = parsePhotoList(u.photo);
+    uPhotos.forEach((src, pIdx) => {
+      items.push({ src, label: uPhotos.length > 1 ? `עדכון ${uIdx + 1} (${pIdx + 1})` : `עדכון אחראית` });
+    });
+  });
+  if (!items.length) return;
+  openLightboxGallery(items, startIndex);
+}
+
+function openBuildingUpdateLightbox(ticketId, updateIdx, photoIdx = 0) {
+  const t = tickets.find(x => String(x.id) === String(ticketId));
+  if (!t) return;
+  const beforeLen = parsePhotoList(t.photo_before).length;
+  const afterLen = parsePhotoList(t.photo_after).length;
+  const bmUpdates = getTicketBuildingUpdates(t.id);
+  let offset = beforeLen + afterLen;
+  for (let i = 0; i < updateIdx && i < bmUpdates.length; i++) {
+    offset += parsePhotoList(bmUpdates[i].photo).length;
+  }
+  openTicketPhotosLightbox(ticketId, offset + photoIdx);
+}
+
+function openDraftLightbox(mode, startIndex = 0) {
+  const items = [];
+  if (mode === 'newTicket') {
+    newTicketPhotoBefore.forEach((src, i) => items.push({ src, label: newTicketPhotoBefore.length > 1 ? `לפני ${i + 1}` : 'לפני' }));
+  } else if (mode === 'work') {
+    workDraftBefore.forEach((src, i) => items.push({ src, label: workDraftBefore.length > 1 ? `לפני ${i + 1}` : 'לפני' }));
+    workDraftAfter.forEach((src, i) => items.push({ src, label: workDraftAfter.length > 1 ? `אחרי ${i + 1}` : 'אחרי' }));
+  } else if (mode === 'teacher') {
+    teacherUpdatePhotoDraft.forEach((src, i) => items.push({ src, label: teacherUpdatePhotoDraft.length > 1 ? `עדכון ${i + 1}` : 'עדכון' }));
+  }
+  if (!items.length) return;
+  openLightboxGallery(items, startIndex);
+}
+
+function stepLightbox(delta) {
+  if (lightboxGalleryItems.length <= 1) return;
+  lightboxCurrentIdx += delta;
+  renderLightboxCurrent();
+}
+
+function closeLightbox() {
+  document.getElementById('imageModal')?.classList.add('hidden');
+}
+
+document.addEventListener('keydown', function(e) {
+  const modal = document.getElementById('imageModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (e.key === 'Escape') {
+    closeLightbox();
+  } else if (e.key === 'ArrowLeft') {
+    stepLightbox(1);
+  } else if (e.key === 'ArrowRight') {
+    stepLightbox(-1);
+  }
+});
+
+(function bindLightboxSwipe() {
+  const modal = document.getElementById('imageModal');
+  if (!modal) return;
+  modal.addEventListener('touchstart', function(e) {
+    if (e.touches && e.touches.length === 1) _lightboxTouchStartX = e.touches[0].clientX;
+  }, { passive: true });
+  modal.addEventListener('touchend', function(e) {
+    if (!e.changedTouches || !e.changedTouches.length || lightboxGalleryItems.length <= 1) return;
+    const dx = e.changedTouches[0].clientX - _lightboxTouchStartX;
+    if (Math.abs(dx) > 45) {
+      stepLightbox(dx < 0 ? -1 : 1);
+    }
+  }, { passive: true });
+})();
 
 async function exportCSV() {
   if (!archiveLoaded) {
