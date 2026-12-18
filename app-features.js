@@ -1,4 +1,4 @@
-// Perach App Features v40
+// Perach App Features v41
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -6093,6 +6093,16 @@ function openWorkModal(ticketId) {
   document.getElementById('wmAssignedSection')?.classList.toggle('hidden', !mgrOnly);
   document.getElementById('wmDeleteBtn')?.classList.toggle('hidden', !mgrOnly);
 
+  workMaterialsCatalogExpanded = false;
+  const cmInp = document.getElementById('customMaterialInput');
+  if (cmInp) cmInp.value = '';
+  const cmSugg = document.getElementById('customMaterialSuggestions');
+  if (cmSugg) { cmSugg.classList.add('hidden'); cmSugg.innerHTML = ''; }
+  const mpInp = document.getElementById('wmMissingPartInput');
+  if (mpInp) mpInp.value = '';
+  const mpSugg = document.getElementById('wmMissingPartSuggestions');
+  if (mpSugg) { mpSugg.classList.add('hidden'); mpSugg.innerHTML = ''; }
+
   selectWorkStatus(workDraftStatus);
   selectWorkPriority(workDraftPriority);
   renderMaterialChips();
@@ -6163,16 +6173,84 @@ function selectWorkStatus(st) {
   }
 }
 
+function onMissingPartTyping() {
+  const inp = document.getElementById('wmMissingPartInput');
+  const box = document.getElementById('wmMissingPartSuggestions');
+  if (!inp || !box) return;
+  const q = inp.value.trim();
+  if (!q) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const allParts = (typeof getAllAvailablePresetMaterials === 'function')
+    ? getAllAvailablePresetMaterials()
+    : PRESET_MATERIALS;
+  const matches = (typeof filterMaterialSuggestions === 'function')
+    ? filterMaterialSuggestions(allParts, q).slice(0, 8)
+    : allParts.filter(m => safeMatchesSmartSearch(m, q)).slice(0, 8);
+  const exactExists = matches.some(m => normalizeMaterialKey(m) === normalizeMaterialKey(q));
+
+  let html = matches.map(m => `
+    <button type="button" onclick="pickMissingPartSuggestion('${escapeAttr(m)}')" class="w-full text-right px-2.5 py-2 rounded-lg hover:bg-purple-50 text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2 transition">
+      <span>📦 ${escapeHtml(m)}</span>
+      <span class="text-[10px] font-bold text-purple-700">+ הוסף כחסר</span>
+    </button>
+  `).join('');
+
+  if (!exactExists) {
+    html += `
+      <button type="button" onclick="addMissingPartMaterial()" class="w-full text-right px-2.5 py-2 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-xs font-extrabold text-purple-950 flex items-center justify-between gap-2 transition">
+        <span>➕ הוסף ״${escapeHtml(q)}״ כחסר (ויישמר במאגר)</span>
+        <span class="text-[10px] bg-purple-700 text-white px-2 py-0.5 rounded-full">חדש</span>
+      </button>
+    `;
+  }
+
+  box.innerHTML = html;
+  box.classList.remove('hidden');
+}
+
+function onMissingPartKeydown(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    addMissingPartMaterial();
+  } else if (e.key === 'Escape') {
+    const box = document.getElementById('wmMissingPartSuggestions');
+    if (box) box.classList.add('hidden');
+  }
+}
+
+function pickMissingPartSuggestion(partName) {
+  const inp = document.getElementById('wmMissingPartInput');
+  if (inp) inp.value = partName;
+  addMissingPartMaterial();
+}
+
 function addMissingPartMaterial() {
   const inp = document.getElementById('wmMissingPartInput');
-  const val = inp.value.trim();
-  if (!val) return;
-  const labeled = val.startsWith('חסר:') ? val : `חסר: ${val}`;
-  if (!workDraftMaterials.includes(labeled)) {
-    workDraftMaterials.push(labeled);
-    inp.value = '';
-    renderMaterialChips();
-  }
+  const box = document.getElementById('wmMissingPartSuggestions');
+  const rawVal = (inp ? inp.value : '').trim();
+  if (!rawVal) return;
+
+  const parts = (typeof splitCombinedMaterialEntry === 'function')
+    ? splitCombinedMaterialEntry(rawVal)
+    : [rawVal.replace(/^חסר:\s*/, '').trim()];
+
+  parts.forEach(cleanPart => {
+    if (!cleanPart) return;
+    if (typeof ensureMaterialInCatalog === 'function') {
+      ensureMaterialInCatalog(cleanPart);
+    }
+    const labeled = `חסר: ${cleanPart}`;
+    if (!workDraftMaterials.includes(labeled)) {
+      workDraftMaterials.push(labeled);
+    }
+  });
+
+  if (inp) inp.value = '';
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+  renderMaterialChips();
 }
 
 function selectWorkPriority(pr) {
@@ -6812,23 +6890,41 @@ function copyMultiWhatsAppReport() {
   });
 }
 
+function toggleWorkMaterialsCatalog() {
+  workMaterialsCatalogExpanded = !workMaterialsCatalogExpanded;
+  renderMaterialChips();
+}
+
 function renderMaterialChips() {
+  const presetsWrap = document.getElementById('materialPresetsWrap');
   const presetsBox = document.getElementById('materialPresets');
+  const countBadge = document.getElementById('materialCatalogCountBadge');
+  const arrowEl = document.getElementById('materialCatalogArrow');
+
   const allPresets = (typeof getAllAvailablePresetMaterials === 'function')
     ? getAllAvailablePresetMaterials()
     : PRESET_MATERIALS;
-  presetsBox.innerHTML = allPresets.map(m => {
-    const active = workDraftMaterials.includes(m);
-    return `<button type="button" onclick="toggleMaterial('${m}')" class="px-2.5 py-1 rounded-lg text-xs font-bold border transition ${active ? 'bg-teal-700 text-white border-teal-700' : 'bg-slate-100 text-slate-700 border-slate-200'}">${active ? '✓ ' : '+ '}${m}</button>`;
-  }).join('');
+
+  if (countBadge) countBadge.textContent = String(allPresets.length);
+  if (arrowEl) arrowEl.textContent = workMaterialsCatalogExpanded ? '▼' : '◀';
+  if (presetsWrap) presetsWrap.classList.toggle('hidden', !workMaterialsCatalogExpanded);
+
+  if (presetsBox && workMaterialsCatalogExpanded) {
+    presetsBox.innerHTML = allPresets.map(m => {
+      const active = workDraftMaterials.includes(m);
+      return `<button type="button" onclick="toggleMaterial('${escapeAttr(m)}')" class="px-2.5 py-1 rounded-lg text-xs font-bold border transition ${active ? 'bg-teal-700 text-white border-teal-700' : 'bg-slate-100 hover:bg-teal-50 text-slate-700 border-slate-200'}">${active ? '✓ ' : '+ '}${escapeHtml(m)}</button>`;
+    }).join('');
+  }
 
   const selBox = document.getElementById('selectedMaterialsBox');
-  selBox.innerHTML = workDraftMaterials.map(m => `
-    <span class="inline-flex items-center gap-1 ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300' : 'bg-emerald-100 text-emerald-900'} text-xs font-bold px-2.5 py-1 rounded-full">
-      ${escapeHtml(m)}
-      <button type="button" onclick="toggleMaterial('${escapeAttr(m)}')" class="text-emerald-700 hover:text-rose-600 font-extrabold">×</button>
-    </span>
-  `).join('');
+  if (selBox) {
+    selBox.innerHTML = workDraftMaterials.map(m => `
+      <span class="inline-flex items-center gap-1 ${m.startsWith('חסר:') ? 'bg-purple-100 text-purple-950 border border-purple-300' : 'bg-emerald-100 text-emerald-900'} text-xs font-bold px-2.5 py-1 rounded-full">
+        ${escapeHtml(m)}
+        <button type="button" onclick="toggleMaterial('${escapeAttr(m)}')" class="text-emerald-700 hover:text-rose-600 font-extrabold">×</button>
+      </span>
+    `).join('');
+  }
 }
 
 function toggleMaterial(m) {
@@ -6840,14 +6936,92 @@ function toggleMaterial(m) {
   renderMaterialChips();
 }
 
+function onCustomMaterialTyping() {
+  const inp = document.getElementById('customMaterialInput');
+  const box = document.getElementById('customMaterialSuggestions');
+  if (!inp || !box) return;
+  const q = inp.value.trim();
+  if (!q) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  const allPresets = (typeof getAllAvailablePresetMaterials === 'function')
+    ? getAllAvailablePresetMaterials()
+    : PRESET_MATERIALS;
+  const matches = (typeof filterMaterialSuggestions === 'function')
+    ? filterMaterialSuggestions(allPresets, q).slice(0, 10)
+    : allPresets.filter(m => safeMatchesSmartSearch(m, q)).slice(0, 10);
+  const exactExists = matches.some(m => normalizeMaterialKey(m) === normalizeMaterialKey(q));
+
+  let html = matches.map(m => {
+    const alreadyAdded = workDraftMaterials.includes(m);
+    return `
+      <button type="button" onclick="pickCustomMaterialSuggestion('${escapeAttr(m)}')" class="w-full text-right px-2.5 py-2 rounded-lg transition flex items-center justify-between gap-2 text-xs font-extrabold ${alreadyAdded ? 'bg-emerald-50 text-emerald-900' : 'hover:bg-teal-50 text-slate-900'}">
+        <span>🔩 ${escapeHtml(m)}</span>
+        <span class="text-[10px] font-extrabold ${alreadyAdded ? 'text-emerald-700' : 'text-teal-700'}">${alreadyAdded ? '✓ כבר נבחר' : '+ בחר'}</span>
+      </button>
+    `;
+  }).join('');
+
+  if (!exactExists) {
+    html += `
+      <button type="button" onclick="addCustomMaterial()" class="w-full text-right px-2.5 py-2 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-xs font-extrabold text-teal-950 flex items-center justify-between gap-2 transition">
+        <span>➕ הוסף ״${escapeHtml(q)}״ (ויישמר אוטומטית במאגר)</span>
+        <span class="text-[10px] bg-teal-700 text-white px-2 py-0.5 rounded-full">חלק חדש</span>
+      </button>
+    `;
+  }
+
+  box.innerHTML = html;
+  box.classList.remove('hidden');
+}
+
+function onCustomMaterialKeydown(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    addCustomMaterial();
+  } else if (e.key === 'Escape') {
+    const box = document.getElementById('customMaterialSuggestions');
+    if (box) box.classList.add('hidden');
+  }
+}
+
+function pickCustomMaterialSuggestion(partName) {
+  const inp = document.getElementById('customMaterialInput');
+  const box = document.getElementById('customMaterialSuggestions');
+  if (partName && !workDraftMaterials.includes(partName)) {
+    workDraftMaterials.push(partName);
+  }
+  if (inp) inp.value = '';
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+  renderMaterialChips();
+}
+
 function addCustomMaterial() {
   const inp = document.getElementById('customMaterialInput');
-  const val = inp.value.trim();
-  if (val && !workDraftMaterials.includes(val)) {
-    workDraftMaterials.push(val);
-    inp.value = '';
-    renderMaterialChips();
-  }
+  const box = document.getElementById('customMaterialSuggestions');
+  const rawVal = (inp ? inp.value : '').trim();
+  if (!rawVal) return;
+
+  const parts = (typeof splitCombinedMaterialEntry === 'function')
+    ? splitCombinedMaterialEntry(rawVal)
+    : [rawVal];
+
+  parts.forEach(part => {
+    if (!part) return;
+    if (typeof ensureMaterialInCatalog === 'function') {
+      ensureMaterialInCatalog(part);
+    }
+    if (!workDraftMaterials.includes(part)) {
+      workDraftMaterials.push(part);
+    }
+  });
+
+  if (inp) inp.value = '';
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+  renderMaterialChips();
 }
 
 function handlePhotoUpload(event, type) {

@@ -926,9 +926,10 @@
         <!-- ADD MODE A: SINGLE ITEM -->
         <form id="shopSingleForm" onsubmit="submitSingleShoppingItem(event)" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-[1fr_92px] gap-2">
-            <div>
+            <div class="relative">
               <label class="block text-[11px] font-bold text-slate-700 mb-1">שם הפריט / החומר לקנייה *</label>
-              <input id="shopSingleName" required oninput="onShopSingleNameTyping()" placeholder="למשל: ברז ניל 1/2, צילינדר 70 מ״מ, גוף לד..." class="w-full bg-white border border-slate-300 focus:border-purple-600 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 outline-none" />
+              <input id="shopSingleName" autocomplete="off" required oninput="onShopSingleNameTyping()" onfocus="renderShopSingleNameSuggestions()" placeholder="למשל: ברז ניל 1/2, צילינדר 70 מ״מ, גוף לד..." class="w-full bg-white border border-slate-300 focus:border-purple-600 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 outline-none" />
+              <div id="shopSingleNameSuggestions" class="hidden mt-1 bg-white border-2 border-purple-200 rounded-xl shadow-lg max-h-40 overflow-y-auto p-1 space-y-1"></div>
             </div>
             <div>
               <label class="block text-[11px] font-bold text-slate-700 mb-1">כמות</label>
@@ -1719,9 +1720,12 @@ NOTIFY pgrst, 'reload schema';</pre>
         <!-- Missing Part Quick Box (Visible when status is ממתין לחלק) -->
         <div id="wmMissingPartBox" class="hidden bg-purple-50 border border-purple-200 rounded-xl p-3 space-y-2">
           <label class="block text-xs font-extrabold text-purple-950">📦 איזה חלק / חומר חסר להצטיידות?</label>
-          <div class="flex gap-2">
-            <input id="wmMissingPartInput" placeholder="לדוגמה: צילינדר 70 מ״מ / כרטיס למזגן אלקטרה..." class="flex-1 bg-white border border-purple-300 rounded-xl px-3 py-2 text-xs font-bold" />
-            <button type="button" onclick="addMissingPartMaterial()" class="bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold px-3 py-2 rounded-xl">+ הוסף לרשימה</button>
+          <div class="relative">
+            <div class="flex gap-2">
+              <input id="wmMissingPartInput" autocomplete="off" oninput="onMissingPartTyping()" onfocus="onMissingPartTyping()" onkeydown="onMissingPartKeydown(event)" placeholder="🔍 הקלד שם חלק חסר (משלים מהמאגר או מוסיף חדש)..." class="flex-1 bg-white border border-purple-300 focus:border-purple-600 rounded-xl px-3 py-2 text-xs font-bold outline-none" />
+              <button type="button" onclick="addMissingPartMaterial()" class="bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold px-3 py-2 rounded-xl shrink-0">+ הוסף</button>
+            </div>
+            <div id="wmMissingPartSuggestions" class="hidden mt-1.5 bg-white border-2 border-purple-200 rounded-xl shadow-lg max-h-44 overflow-y-auto p-1 space-y-1"></div>
           </div>
           <p class="text-[11px] text-purple-800">החלק יופיע אוטומטית בכפתור <b>🛒 הצטיידות</b> שבראש המסך.</p>
         </div>
@@ -1742,15 +1746,30 @@ NOTIFY pgrst, 'reload schema';</pre>
           <select id="wmAssignedSelect" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"></select>
         </div>
 
-        <!-- Materials -->
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">חומרים וחלקים (לביצוע או להצטיידות):</label>
-          <div id="materialPresets" class="flex flex-wrap gap-1.5 mb-2"></div>
-          <div class="flex gap-2">
-            <input id="customMaterialInput" placeholder="הוסף חומר אחר..." class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold" />
-            <button type="button" onclick="addCustomMaterial()" class="bg-slate-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl">הוסף</button>
+        <!-- Materials (Minimized catalog by default + live autocomplete + auto-learn new parts) -->
+        <div class="space-y-2">
+          <label class="block text-xs font-bold text-slate-700">חומרים וחלקים (לביצוע או להצטיידות):</label>
+          <div class="relative">
+            <div class="flex gap-2">
+              <input id="customMaterialInput" autocomplete="off" oninput="onCustomMaterialTyping()" onfocus="onCustomMaterialTyping()" onkeydown="onCustomMaterialKeydown(event)" placeholder="🔍 התחל להקליד שם חלק (משלים מהרשימה או מוסיף חדש למאגר)..." class="flex-1 bg-slate-50 border border-slate-300 focus:border-teal-600 rounded-xl px-3 py-2 text-xs font-semibold outline-none" />
+              <button type="button" onclick="addCustomMaterial()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-xl shrink-0 transition">הוסף</button>
+            </div>
+            <div id="customMaterialSuggestions" class="hidden mt-1.5 bg-white border-2 border-teal-200 rounded-xl shadow-lg max-h-48 overflow-y-auto p-1 space-y-1"></div>
           </div>
-          <div id="selectedMaterialsBox" class="flex flex-wrap gap-1.5 mt-2"></div>
+          <div id="selectedMaterialsBox" class="flex flex-wrap gap-1.5"></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+            <button type="button" onclick="toggleWorkMaterialsCatalog()" class="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition">
+              <span class="flex items-center gap-1.5">
+                <span>📦</span>
+                <span>מאגר החלקים המלא</span>
+                <span id="materialCatalogCountBadge" class="text-[10px] bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-full">0</span>
+              </span>
+              <span id="materialCatalogArrow" class="text-teal-800 text-xs">◀</span>
+            </button>
+            <div id="materialPresetsWrap" class="hidden p-2.5 border-t border-slate-200 bg-white">
+              <div id="materialPresets" class="flex flex-wrap gap-1.5 max-h-52 overflow-y-auto"></div>
+            </div>
+          </div>
         </div>
 
         <!-- Before / After Photos -->
@@ -2274,7 +2293,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 40)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 41)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -3025,8 +3044,8 @@ NOTIFY pgrst, 'reload schema';</pre>
   </div>
 
   <script src="institutions-data.js?v=perach-split-v38"></script>
-  <script src="app-core.js?v=perach-split-v40"></script>
-  <script src="app-features.js?v=perach-split-v40"></script>
+  <script src="app-core.js?v=perach-split-v41"></script>
+  <script src="app-features.js?v=perach-split-v41"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">

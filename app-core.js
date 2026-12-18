@@ -1,4 +1,4 @@
-// Perach App Core v40
+// Perach App Core v41
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -15,6 +15,7 @@ const STORAGE_KEY_MY_MANAGER_ID = 'perach_shomron_my_manager_id_v1';
 const STORAGE_KEY_MY_INSTITUTIONS = 'perach_shomron_my_institutions_v1';
 const STORAGE_KEY_DAILY_ROUTE = 'perach_shomron_daily_route_v1';
 const STORAGE_KEY_MATERIALS_DICT = 'perach_shomron_materials_dict_v1';
+const STORAGE_KEY_CUSTOM_MATERIALS = 'perach_shomron_custom_materials_v1';
 const STORAGE_KEY_SHOPPING_ITEMS = 'perach_shomron_shopping_items_v1';
 const STORAGE_KEY_GARDENS_HISTORY = 'perach_shomron_gardens_history_v1';
 const STORAGE_KEY_DELETED_TICKETS_TRASH = 'perach_shomron_deleted_tickets_trash_v1';
@@ -109,6 +110,8 @@ let deletedTicketsTrash = [];
 let upcomingSchedule = [];
 let scheduleEditUnlocked = false;
 let scheduleBannerCollapsed = true;
+let workMaterialsCatalogExpanded = false;
+let customMaterialsList = [];
 let editingScheduleItemId = null;
 let pendingSchedulePinAction = null;
 let usDraftTicketIds = new Set();
@@ -189,8 +192,8 @@ let hasCompletedInitialCloudSync = false;
 let pendingBackgroundSync = false;
 
 const PRESET_MATERIALS = [
-  'ברז ניל', 'סיפון', 'מנגנון הדחה', 'צילינדר ומפתח',
-  'שקע/מפסק', 'גוף תאורה לד', 'פילטר מזגן', 'סיקה / סילר',
+  'ברז ניל', 'סיפון', 'מנגנון הדחה', 'צילינדר', 'מפתח',
+  'שקע', 'מפסק', 'גוף תאורה לד', 'פילטר מזגן', 'סיקה', 'סילר',
   'ציר לשער', 'בורג ג׳מבו', 'צינור שרשורי', 'ברז כדורי',
   'לוח גבס', 'פרופיל פלדה', 'אריח אקוסטי'
 ];
@@ -217,6 +220,7 @@ function cloneStateSnapshot(label) {
     ticketMetaMap: JSON.parse(JSON.stringify(ticketMetaMap)),
     deletedTicketsTrash: JSON.parse(JSON.stringify(deletedTicketsTrash)),
     upcomingSchedule: JSON.parse(JSON.stringify(upcomingSchedule)),
+    customMaterialsList: JSON.parse(JSON.stringify(customMaterialsList)),
     offlineOutbox: JSON.parse(JSON.stringify(offlineOutbox))
   };
 }
@@ -355,6 +359,7 @@ async function triggerUndoAction() {
   if (snap.ticketMetaMap && typeof snap.ticketMetaMap === 'object') ticketMetaMap = snap.ticketMetaMap;
   if (Array.isArray(snap.deletedTicketsTrash)) deletedTicketsTrash = snap.deletedTicketsTrash;
   if (Array.isArray(snap.upcomingSchedule)) upcomingSchedule = snap.upcomingSchedule;
+  if (Array.isArray(snap.customMaterialsList)) customMaterialsList = snap.customMaterialsList;
   offlineOutbox = snap.offlineOutbox;
   invalidatePerfCaches();
 
@@ -1077,7 +1082,7 @@ async function downloadFullJsonBackup() {
   const datePart = nowIso.slice(0, 10);
   const backupObj = {
     app: 'perach-maintenance',
-    version: 38,
+    version: 41,
     exported_at: nowIso,
     regions: regionsList,
     managers: areaManagersList,
@@ -1086,6 +1091,7 @@ async function downloadFullJsonBackup() {
     tickets: tickets,
     shoppingItems: shoppingItems,
     materialsDictionary: materialsDictionary,
+    customMaterialsList: customMaterialsList,
     ticketMetaMap: ticketMetaMap,
     deletedTicketsTrash: deletedTicketsTrash,
     upcomingSchedule: upcomingSchedule
@@ -1776,6 +1782,7 @@ function validatePersistentAuthAgainstActivePins() {
 
 function resetAllCollapsibleStatesToMinimized() {
   scheduleBannerCollapsed = true;
+  workMaterialsCatalogExpanded = false;
   collapsedRegions = {};
   collapsedTowns = {};
   collapsedGardens = {};
@@ -3578,6 +3585,7 @@ function loadLocalCache() {
   loadMyInstitutionsState();
   loadDailyRouteState();
   loadMaterialsDictionaryState();
+  loadCustomMaterialsLocal();
   loadShoppingItemsState();
   invalidatePerfCaches();
 }
@@ -3590,6 +3598,7 @@ function saveLocalCache() {
   safeSet(STORAGE_KEY_GARDENS, JSON.stringify(gardensList));
   safeSet(STORAGE_KEY_TICKET_META, JSON.stringify(ticketMetaMap));
   safeSet(STORAGE_KEY_MATERIALS_DICT, JSON.stringify(materialsDictionary));
+  safeSet(STORAGE_KEY_CUSTOM_MATERIALS, JSON.stringify(customMaterialsList));
   safeSet(STORAGE_KEY_SHOPPING_ITEMS, JSON.stringify(shoppingItems));
   saveDeletedTicketsTrashLocal();
   saveUpcomingScheduleLocal();
@@ -3975,7 +3984,7 @@ function computeLightStateFingerprint() {
     const uCount = Array.isArray(m.bm_updates) ? m.bm_updates.length : 0;
     return `${k}:${m.closed_at || ''}:${uCount}`;
   }).join(',');
-  const mdSig = materialsDictionary.map(r => `${r.id}|${r.label}|${(r.keywords || []).join(',')}|${(r.materials || []).join(',')}`).join('~');
+  const mdSig = materialsDictionary.map(r => `${r.id}|${r.label}|${(r.keywords || []).join(',')}|${(r.materials || []).join(',')}`).join('~') + '::' + customMaterialsList.join('|');
   const shSig = shoppingItems.map(s => `${s.id}|${s.name}|${s.qty}|${s.category}|${s.gardenId || ''}|${s.ticketId || ''}|${s.status}`).join('~');
   const trSig = deletedTicketsTrash.map(x => `${x.id}|${x.deleted_at || ''}`).join('~');
   const usSig = upcomingSchedule.map(x => `${x.id}|${x.date}|${x.region}|${x.gardenId}|${x.assignedTo}|${(x.ticketIds || []).join(',')}|${x.done ? 1 : 0}|${x.timeSlot || ''}|${x.notes || ''}`).join('~');
@@ -4127,6 +4136,7 @@ async function syncFromCloud(seedIfEmpty = false) {
     const staffRow = rows.find(r => r.key === 'staff');
     const ticketMetaRow = rows.find(r => r.key === 'ticket_meta');
     const materialsDictRow = rows.find(r => r.key === 'materials_dictionary');
+    const customMatsRow = rows.find(r => r.key === 'custom_materials');
     const shoppingItemsRow = rows.find(r => r.key === 'shopping_items');
     const deletedTrashRow = rows.find(r => r.key === 'deleted_tickets_trash');
     const upcomingScheduleRow = rows.find(r => r.key === 'upcoming_schedule');
@@ -4198,6 +4208,13 @@ async function syncFromCloud(seedIfEmpty = false) {
       materialsDictionary = materialsDictRow.value.map(normalizeMaterialDictRule);
     } else if (seedIfEmpty) {
       upserts.push({ key: 'materials_dictionary', value: materialsDictionary, updated_at: new Date().toISOString() });
+    }
+
+    if (customMatsRow && Array.isArray(customMatsRow.value)) {
+      customMaterialsList = splitMaterialsArray(customMatsRow.value);
+      saveCustomMaterialsLocal();
+    } else if (seedIfEmpty && customMaterialsList.length) {
+      upserts.push({ key: 'custom_materials', value: customMaterialsList, updated_at: new Date().toISOString() });
     }
 
     if (shoppingItemsRow && Array.isArray(shoppingItemsRow.value)) {
@@ -5290,7 +5307,42 @@ function populateShopBulkDefaultGardenOptions() {
   }
 }
 
-function onShopSingleNameTyping() {
+function renderShopSingleNameSuggestions() {
+  const box = document.getElementById('shopSingleNameSuggestions');
+  const inp = document.getElementById('shopSingleName');
+  if (!box || !inp) return;
+  const q = inp.value.trim();
+  if (!q) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const allParts = getAllAvailablePresetMaterials();
+  const matches = filterMaterialSuggestions(allParts, q).slice(0, 8);
+  const exactExists = matches.some(m => normalizeMaterialKey(m) === normalizeMaterialKey(q));
+  if (!matches.length) {
+    box.innerHTML = `<div class="px-2.5 py-1.5 text-[11px] font-bold text-purple-900 bg-purple-50 rounded-lg">✨ ״${escapeHtml(q)}״ יתווסף אוטומטית למאגר החלקים בשמירה</div>`;
+    box.classList.remove('hidden');
+    return;
+  }
+  box.innerHTML = matches.map(m => `
+    <button type="button" onclick="selectShopSingleMaterialSuggestion('${escapeAttr(m)}')" class="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-purple-50 text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2 transition">
+      <span>🔩 ${escapeHtml(m)}</span>
+      <span class="text-[10px] font-bold text-purple-700">בחר</span>
+    </button>
+  `).join('') + (!exactExists ? `<div class="px-2.5 py-1 text-[10px] font-bold text-slate-500 border-t border-slate-100">או המשך עם ״${escapeHtml(q)}״ — יתווסף למאגר אוטומטית</div>` : '');
+  box.classList.remove('hidden');
+}
+
+function selectShopSingleMaterialSuggestion(partName) {
+  const inp = document.getElementById('shopSingleName');
+  const box = document.getElementById('shopSingleNameSuggestions');
+  if (inp) inp.value = partName;
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+  onShopSingleNameTyping(true);
+}
+
+function onShopSingleNameTyping(hideSuggestions = false) {
   const nameVal = (document.getElementById('shopSingleName')?.value || '').trim();
   const catSel = document.getElementById('shopSingleCategory');
   if (nameVal && catSel) {
@@ -5298,6 +5350,9 @@ function onShopSingleNameTyping() {
     if (guessed !== 'כללי') {
       catSel.value = guessed;
     }
+  }
+  if (!hideSuggestions) {
+    renderShopSingleNameSuggestions();
   }
   debounceUi('shopSingleTicketMatch', updateShopSingleTicketMatchPreview, 120);
 }
@@ -5374,6 +5429,9 @@ async function submitSingleShoppingItem(e) {
 
   const name = (nameInp ? nameInp.value : '').trim();
   if (!name) return;
+  const shopSugg = document.getElementById('shopSingleNameSuggestions');
+  if (shopSugg) { shopSugg.classList.add('hidden'); shopSugg.innerHTML = ''; }
+  ensureMaterialInCatalog(name);
 
   const qty = Math.max(1, parseInt(qtyInp ? qtyInp.value : '1', 10) || 1);
   const category = (catSel ? catSel.value : '') || guessShoppingCategoryFromText(name);
@@ -8115,14 +8173,14 @@ const DEFAULT_MATERIALS_DICTIONARY = [
     category: 'אינסטלציה',
     label: 'ניאגרה / אסלה / מיכל הדחה',
     keywords: ['ניאגרה', 'אסלה', 'מיכל הדחה', 'מצוף', 'מושב אסלה', 'שירותים'],
-    materials: ['מצוף אוניברסלי לניאגרה', 'גומיית אטם / פעמון', 'צינור הזנה גמיש 3/8', 'סרט טפלון']
+    materials: ['מצוף אוניברסלי לניאגרה', 'גומיית אטם', 'פעמון לניאגרה', 'צינור הזנה גמיש 3/8', 'סרט טפלון']
   },
   {
     id: 'md-faucet',
     category: 'אינסטלציה',
     label: 'ברז / נזילה / כיור / סיפון',
     keywords: ['ברז', 'נזילה', 'נזילת', 'דליפה', 'טפטוף', 'סיפון', 'כיור', 'סתימה', 'ביוב', 'ניקוז', 'ברזייה'],
-    materials: ['ברז ניל 1/2', 'סיפון שרשורי לכיור', 'מנגנון / ראש ברז', 'סיקה / סילר אטימה', 'סרט טפלון']
+    materials: ['ברז ניל 1/2', 'סיפון שרשורי לכיור', 'מנגנון לברז', 'ראש ברז', 'סיקה', 'סילר אטימה', 'סרט טפלון']
   },
   {
     id: 'md-waterheater',
@@ -8136,65 +8194,147 @@ const DEFAULT_MATERIALS_DICTIONARY = [
     category: 'נגרות ואלומיניום',
     label: 'דלת / מנעול / צילינדר / ידית',
     keywords: ['דלת', 'מנעול', 'צילינדר', 'מפתח', 'ידית', 'משקוף', 'לשונית', 'לא ננעלת'],
-    materials: ['צילינדר + מפתחות', 'סט ידיות לדלת', 'מנעול חבוי', 'ברגים קודחים + מברגה']
+    materials: ['צילינדר', 'מפתח', 'סט ידיות לדלת', 'מנעול חבוי', 'ברגים קודחים', 'מברגה']
   },
   {
     id: 'md-fingerguard',
     category: 'בטיחות וחצר',
     label: 'מגן אצבעות / בטיחות דלתות',
     keywords: ['מגן אצבעות', 'צביטת אצבעות', 'מגני אצבעות'],
-    materials: ['מגן אצבעות לדלת (פנים/חוץ)', 'ברגים קודחים + ניטים', 'דבק דו-צדדי חזק']
+    materials: ['מגן אצבעות לדלת', 'ברגים קודחים', 'ניטים', 'דבק דו-צדדי חזק']
   },
   {
     id: 'md-window',
     category: 'נגרות ואלומיניום',
     label: 'חלון / תריס / רשת יתושים',
     keywords: ['חלון', 'תריס', 'רשת יתושים', 'מגביל פתיחה', 'שלבים', 'רצועת תריס'],
-    materials: ['מגביל פתיחה לחלון (בטיחות)', 'רשת יתושים + גומי הצמדה', 'רצועת תריס / תפסים', 'סיקה / סיליקון שקוף']
+    materials: ['מגביל פתיחה לחלון', 'רשת יתושים', 'גומי הצמדה לרשת', 'רצועת תריס', 'תפסים לתריס', 'סיקה', 'סיליקון שקוף']
   },
   {
     id: 'md-electric',
     category: 'חשמל',
     label: 'שקע / מפסק / לוח חשמל / פחת',
     keywords: ['שקע', 'מפסק', 'חשמל', 'פחת', 'קצר', 'לוח חשמל', 'מכסה לשקע', 'כבל חשוף'],
-    materials: ['מכסה שקע מוגן ילדים', 'שקע / מפסק גוויס או על-טיח', 'מהדקי חיבור + איזולירבנד', 'טסטר + רב-מודד']
+    materials: ['מכסה שקע מוגן ילדים', 'שקע גוויס', 'מפסק גוויס', 'שקע על-טיח', 'מפסק על-טיח', 'מהדקי חיבור', 'איזולירבנד', 'טסטר', 'רב-מודד']
   },
   {
     id: 'md-lighting',
     category: 'חשמל',
     label: 'תאורה / מנורה / גוף לד',
     keywords: ['תאורה', 'מנורה', 'נורה', 'לד', 'פרוז׳קטור', 'תאורת חירום', 'פלורסנט'],
-    materials: ['גוף תאורה לד', 'נורות לד E27', 'גוף תאורת חירום', 'דיבלים וברגים + מהדקים']
+    materials: ['גוף תאורה לד', 'נורות לד E27', 'גוף תאורת חירום', 'דיבלים', 'ברגים', 'מהדקי חיבור']
   },
   {
     id: 'md-ac',
     category: 'מיזוג',
     label: 'מזגן / שלט / ניקוז מיזוג',
     keywords: ['מזגן', 'מיזוג', 'מזגנים', 'שלט מזגן', 'פילטר מזגן', 'טפטוף מהמזגן'],
-    materials: ['שלט אוניברסלי למזגן + סוללות', 'צינור ניקוז שרשורי למזגן', 'ספריי חיטוי וניקוי סוללה']
+    materials: ['שלט אוניברסלי למזגן', 'סוללות', 'צינור ניקוז שרשורי למזגן', 'ספריי חיטוי למזגן']
   },
   {
     id: 'md-gate',
     category: 'מסגרות ובנייה',
     label: 'שער / גדר / ריתוך / ציר',
     keywords: ['שער', 'גדר', 'ציר', 'ריתוך', 'סורג', 'בריח', 'קפיץ לשער'],
-    materials: ['ציר לשער / בריח', 'קפיץ מחזיר לשער', 'בורגי ג׳מבו ודיבלים', 'ספריי צבע / ממיר חלודה', 'רתכת + אלקטרודות']
+    materials: ['ציר לשער', 'בריח לשער', 'קפיץ מחזיר לשער', 'בורג ג׳מבו', 'דיבלים', 'ספריי צבע', 'ממיר חלודה', 'רתכת', 'אלקטרודות']
   },
   {
     id: 'md-wallpaint',
     category: 'מסגרות ובנייה',
     label: 'קיר / צבע / רטיבות / טיח / אריח',
     keywords: ['קיר', 'צבע', 'קילוף', 'קילופי צבע', 'טיח', 'רטיבות', 'עובש', 'סדק', 'אריח', 'קרמיקה', 'ריצוף', 'מרצפת'],
-    materials: ['שפכטל / קלסימו + מרית', 'צבע אקרילי לבן + רולר', 'סיקה / סילר איטום', 'דבק קרמיקה / רובה']
+    materials: ['שפכטל', 'קלסימו', 'מרית', 'צבע אקרילי לבן', 'רולר', 'סיקה', 'סילר אטימה', 'דבק קרמיקה', 'רובה']
   },
   {
     id: 'md-yard',
     category: 'בטיחות וחצר',
     label: 'חצר / ארגז חול / הצללה / מתקן',
     keywords: ['חצר', 'ארגז חול', 'הצללה', 'רשת צל', 'מתקן', 'דשא סינטטי', 'משטח גומי', 'בורג בולט', 'פינה חדה'],
-    materials: ['אזיקונים עבים עמידי UV', 'כבל פלדה + מהדקים לרשת צל', 'דבק לדשא סינטטי / משטח גומי', 'פקקי הגנה לברגים + שופין']
+    materials: ['אזיקונים עבים עמידי UV', 'כבל פלדה', 'מהדקים לרשת צל', 'דבק לדשא סינטטי', 'דבק למשטח גומי', 'פקקי הגנה לברגים', 'שופין']
   }
 ];
+
+const LEGACY_COMBINED_MATERIAL_MAP = {
+  'צילינדר ומפתח': ['צילינדר', 'מפתח'],
+  'צילינדר + מפתחות': ['צילינדר', 'מפתח'],
+  'שקע/מפסק': ['שקע', 'מפסק'],
+  'שקע / מפסק גוויס או על-טיח': ['שקע גוויס', 'מפסק גוויס', 'שקע על-טיח', 'מפסק על-טיח'],
+  'סיקה / סילר': ['סיקה', 'סילר'],
+  'סיקה / סילר אטימה': ['סיקה', 'סילר אטימה'],
+  'סיקה / סיליקון שקוף': ['סיקה', 'סיליקון שקוף'],
+  'גומיית אטם / פעמון': ['גומיית אטם', 'פעמון לניאגרה'],
+  'מנגנון / ראש ברז': ['מנגנון לברז', 'ראש ברז'],
+  'ברגים קודחים + מברגה': ['ברגים קודחים', 'מברגה'],
+  'ברגים קודחים + ניטים': ['ברגים קודחים', 'ניטים'],
+  'מגן אצבעות לדלת (פנים/חוץ)': ['מגן אצבעות לדלת'],
+  'מגביל פתיחה לחלון (בטיחות)': ['מגביל פתיחה לחלון'],
+  'רשת יתושים + גומי הצמדה': ['רשת יתושים', 'גומי הצמדה לרשת'],
+  'רצועת תריס / תפסים': ['רצועת תריס', 'תפסים לתריס'],
+  'מהדקי חיבור + איזולירבנד': ['מהדקי חיבור', 'איזולירבנד'],
+  'טסטר + רב-מודד': ['טסטר', 'רב-מודד'],
+  'דיבלים וברגים + מהדקים': ['דיבלים', 'ברגים', 'מהדקי חיבור'],
+  'דיבלים וברגים': ['דיבלים', 'ברגים'],
+  'שלט אוניברסלי למזגן + סוללות': ['שלט אוניברסלי למזגן', 'סוללות'],
+  'ציר לשער / בריח': ['ציר לשער', 'בריח לשער'],
+  'בורגי ג׳מבו ודיבלים': ['בורג ג׳מבו', 'דיבלים'],
+  'בורגי ג\'מבו ודיבלים': ['בורג ג׳מבו', 'דיבלים'],
+  'ספריי צבע / ממיר חלודה': ['ספריי צבע', 'ממיר חלודה'],
+  'רתכת + אלקטרודות': ['רתכת', 'אלקטרודות'],
+  'שפכטל / קלסימו + מרית': ['שפכטל', 'קלסימו', 'מרית'],
+  'צבע אקרילי לבן + רולר': ['צבע אקרילי לבן', 'רולר'],
+  'דבק קרמיקה / רובה': ['דבק קרמיקה', 'רובה'],
+  'כבל פלדה + מהדקים לרשת צל': ['כבל פלדה', 'מהדקים לרשת צל'],
+  'דבק לדשא סינטטי / משטח גומי': ['דבק לדשא סינטטי', 'דבק למשטח גומי'],
+  'פקקי הגנה לברגים + שופין': ['פקקי הגנה לברגים', 'שופין'],
+  'ספריי חיטוי וניקוי סוללה': ['ספריי חיטוי למזגן']
+};
+
+function splitCombinedMaterialEntry(raw) {
+  const cleaned = String(raw || '').replace(/^חסר:\s*/, '').replace(/\s*\(×\d+\)\s*$/, '').trim();
+  if (!cleaned) return [];
+  if (LEGACY_COMBINED_MATERIAL_MAP[cleaned]) {
+    return [...LEGACY_COMBINED_MATERIAL_MAP[cleaned]];
+  }
+  // Split by "+" first (always means separate items combined)
+  const plusParts = cleaned.split(/\s*\+\s*/).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  plusParts.forEach(part => {
+    if (LEGACY_COMBINED_MATERIAL_MAP[part]) {
+      out.push(...LEGACY_COMBINED_MATERIAL_MAP[part]);
+      return;
+    }
+    // Split by "/" ONLY when NOT a numeric fraction like 1/2 or 3/8 (universal browser-safe, no lookbehind)
+    const slashParts = part
+      .replace(/(\d)\/(\d)/g, '$1__FRAC__$2')
+      .split(/\s*\/\s*/)
+      .map(s => s.replace(/__FRAC__/g, '/').trim())
+      .filter(Boolean);
+    if (slashParts.length > 1) {
+      slashParts.forEach(sp => {
+        if (LEGACY_COMBINED_MATERIAL_MAP[sp]) out.push(...LEGACY_COMBINED_MATERIAL_MAP[sp]);
+        else if (sp) out.push(sp);
+      });
+    } else if (part) {
+      out.push(part);
+    }
+  });
+  return out;
+}
+
+function splitMaterialsArray(arr) {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set();
+  const out = [];
+  arr.forEach(raw => {
+    splitCombinedMaterialEntry(raw).forEach(part => {
+      const k = normalizeMaterialKey(part);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      out.push(part);
+    });
+  });
+  return out;
+}
 
 let materialsDictionary = [];
 
@@ -8206,9 +8346,7 @@ function normalizeMaterialDictRule(r, idx = 0) {
     keywords: Array.isArray(r && r.keywords)
       ? r.keywords.map(k => String(k || '').trim()).filter(Boolean)
       : [],
-    materials: Array.isArray(r && r.materials)
-      ? r.materials.map(m => String(m || '').trim()).filter(Boolean)
-      : []
+    materials: splitMaterialsArray(r && r.materials)
   };
 }
 
@@ -8224,6 +8362,26 @@ function loadMaterialsDictionaryState() {
     }
   } catch (e) {}
   materialsDictionary = DEFAULT_MATERIALS_DICTIONARY.map(normalizeMaterialDictRule);
+}
+
+function loadCustomMaterialsLocal() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_MATERIALS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        customMaterialsList = splitMaterialsArray(parsed);
+        return;
+      }
+    }
+  } catch (e) {}
+  customMaterialsList = [];
+}
+
+function saveCustomMaterialsLocal() {
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_MATERIALS, JSON.stringify(customMaterialsList));
+  } catch (e) {}
 }
 
 function persistMaterialsDictionaryState() {
@@ -8245,13 +8403,67 @@ function persistMaterialsDictionaryState() {
 }
 
 function getAllAvailablePresetMaterials() {
-  const set = new Set(PRESET_MATERIALS);
-  materialsDictionary.forEach(rule => {
-    (rule.materials || []).forEach(m => {
-      if (m) set.add(m);
+  const seen = new Set();
+  const out = [];
+  const addRaw = (raw) => {
+    splitCombinedMaterialEntry(raw).forEach(part => {
+      const k = normalizeMaterialKey(part);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      out.push(part);
     });
+  };
+  PRESET_MATERIALS.forEach(addRaw);
+  materialsDictionary.forEach(rule => {
+    (rule.materials || []).forEach(addRaw);
   });
-  return Array.from(set);
+  customMaterialsList.forEach(addRaw);
+  return out.sort((a, b) => a.localeCompare(b, 'he'));
+}
+
+function filterMaterialSuggestions(catalogList, rawQuery) {
+  const q = String(rawQuery || '').trim();
+  if (!q) return [];
+  const qNorm = normalizeHebrewFinals(normalizeSearchText(q));
+  return catalogList
+    .filter(item => matchesSmartSearch(item, q))
+    .sort((a, b) => {
+      const aNorm = normalizeHebrewFinals(normalizeSearchText(a));
+      const bNorm = normalizeHebrewFinals(normalizeSearchText(b));
+      const aStarts = aNorm.startsWith(qNorm) ? 1 : 0;
+      const bStarts = bNorm.startsWith(qNorm) ? 1 : 0;
+      if (bStarts !== aStarts) return bStarts - aStarts;
+      return a.localeCompare(b, 'he');
+    });
+}
+
+function ensureMaterialInCatalog(rawName) {
+  const parts = splitCombinedMaterialEntry(rawName);
+  if (!parts.length) return false;
+  const existingKeys = new Set(getAllAvailablePresetMaterials().map(normalizeMaterialKey));
+  let addedAny = false;
+  parts.forEach(part => {
+    const k = normalizeMaterialKey(part);
+    if (!k || existingKeys.has(k)) return;
+    customMaterialsList.push(part);
+    existingKeys.add(k);
+    addedAny = true;
+  });
+  if (addedAny) {
+    saveCustomMaterialsLocal();
+    enqueueOfflineOp({
+      type: 'upsert_directory',
+      key: 'custom_materials',
+      payload: [{ key: 'custom_materials', value: customMaterialsList, updated_at: new Date().toISOString() }]
+    });
+    saveLocalCache();
+    if (!undoCommitTimeout && navigator.onLine !== false) {
+      flushOfflineOutbox().then(ok => {
+        if (ok) setSyncState('online');
+      }).catch(() => {});
+    }
+  }
+  return addedAny;
 }
 
 // ==================== DAILY ROUTE ("הסבב של היום") ====================
