@@ -1,4 +1,4 @@
-// Perach App Core v44
+// Perach App Core v45
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1123,7 +1123,7 @@ async function downloadFullJsonBackup() {
   const datePart = nowIso.slice(0, 10);
   const backupObj = {
     app: 'perach-maintenance',
-    version: 43,
+    version: 45,
     exported_at: nowIso,
     regions: regionsList,
     managers: areaManagersList,
@@ -10995,6 +10995,103 @@ function syncUpcomingScheduleForTicketStatus(ticketObj, prevStatus = '') {
     }
   }
   return scheduleChanged;
+}
+
+function isTicketInUpcomingSchedule(ticketId) {
+  const tid = String(ticketId || '').trim();
+  if (!tid || !Array.isArray(upcomingSchedule) || !upcomingSchedule.length) return 0;
+  let count = 0;
+  for (let i = 0; i < upcomingSchedule.length; i++) {
+    const it = upcomingSchedule[i];
+    if (!it) continue;
+    const inIds = Array.isArray(it.ticketIds) && it.ticketIds.some(x => String(x || '').trim() === tid);
+    const isAuto = String(it.autoCreatedTicketId || '').trim() === tid;
+    if (inIds || isAuto) count++;
+  }
+  return count;
+}
+
+function removeDeletedTicketFromUpcomingSchedule(ticketId) {
+  const tid = String(ticketId || '').trim();
+  if (!tid || !Array.isArray(upcomingSchedule) || !upcomingSchedule.length) {
+    return { changed: false, removedItems: 0, unlinkedItems: 0 };
+  }
+
+  let changed = false;
+  let removedItems = 0;
+  let unlinkedItems = 0;
+  const nowIso = new Date().toISOString();
+  const nextSchedule = [];
+
+  for (let i = 0; i < upcomingSchedule.length; i++) {
+    const it = upcomingSchedule[i];
+    if (!it) continue;
+    const curIds = Array.isArray(it.ticketIds) ? it.ticketIds.map(x => String(x || '').trim()).filter(Boolean) : [];
+    const curAuto = String(it.autoCreatedTicketId || '').trim();
+    const isLinked = curIds.includes(tid) || curAuto === tid;
+
+    if (!isLinked) {
+      nextSchedule.push(it);
+      continue;
+    }
+
+    changed = true;
+    const remainingIds = curIds.filter(id => id !== tid);
+    const nextAuto = (curAuto === tid) ? '' : curAuto;
+    if (usDraftTicketIds && typeof usDraftTicketIds.delete === 'function') {
+      usDraftTicketIds.delete(tid);
+    }
+
+    // If no other tickets remain linked to this schedule entry, remove the entire schedule entry
+    if (remainingIds.length === 0) {
+      removedItems++;
+      if (editingScheduleItemId === it.id && typeof resetUpcomingScheduleForm === 'function') {
+        resetUpcomingScheduleForm();
+      }
+      continue;
+    }
+
+    // Otherwise keep the schedule entry for the remaining linked ticket(s)
+    unlinkedItems++;
+    const nextTitles = { ...(it.ticketTitles || {}) };
+    delete nextTitles[tid];
+
+    let nextDone = Boolean(it.done);
+    if (!nextDone) {
+      const allRemainingClosed = remainingIds.every(id => {
+        const other = tickets.find(x => String(x.id) === id);
+        return !other || other.status === 'טופלה';
+      });
+      if (allRemainingClosed) nextDone = true;
+    }
+
+    nextSchedule.push({
+      ...it,
+      ticketIds: remainingIds,
+      ticketTitles: nextTitles,
+      autoCreatedTicketId: nextAuto,
+      done: nextDone,
+      updated_at: nowIso
+    });
+  }
+
+  if (changed) {
+    upcomingSchedule = nextSchedule;
+    saveUpcomingScheduleLocal();
+    enqueueOfflineOp({
+      type: 'upsert_directory',
+      key: 'upcoming_schedule',
+      payload: [{ key: 'upcoming_schedule', value: upcomingSchedule, updated_at: nowIso }]
+    });
+    updateUpcomingScheduleMenuUi();
+    renderUpcomingScheduleTopBanner();
+    const usModal = document.getElementById('upcomingScheduleModal');
+    if (usModal && !usModal.classList.contains('hidden')) {
+      renderUpcomingScheduleModalList();
+    }
+  }
+
+  return { changed, removedItems, unlinkedItems };
 }
 
 async function deleteUpcomingScheduleItem(itemId) {

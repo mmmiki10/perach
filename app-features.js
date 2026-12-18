@@ -1,4 +1,4 @@
-// Perach App Features v44
+// Perach App Features v45
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -6324,13 +6324,20 @@ async function deleteActiveTicket() {
   const targetTicket = tickets.find(t => t.id === activeWorkTicketId);
   if (!targetTicket) return;
 
-  if (!confirm(`למחוק את הקריאה "${targetTicket.title}"?\n(הקריאה תישמר אוטומטית בסל המחזור וניתן יהיה לשחזר אותה בכל עת)`)) {
+  const inScheduleCount = (typeof isTicketInUpcomingSchedule === 'function')
+    ? isTicketInUpcomingSchedule(targetTicket.id)
+    : 0;
+  const scheduleNotice = inScheduleCount > 0
+    ? '\n📅 שים לב: הקריאה מופיעה גם בלו״ז לימים הקרובים ותימחק גם משם.'
+    : '';
+
+  if (!confirm(`למחוק את הקריאה "${targetTicket.title}"?${scheduleNotice}\n(הקריאה תישמר אוטומטית בסל המחזור וניתן יהיה לשחזר אותה בכל עת)`)) {
     return;
   }
 
   await flushPreviousUndoIfPending();
-  const label = `נמחקה קריאה: ${targetTicket.title}`;
-  const snap = cloneStateSnapshot(label);
+  const baseLabel = `נמחקה קריאה: ${targetTicket.title}`;
+  const snap = cloneStateSnapshot(baseLabel);
 
   const toDelete = activeWorkTicketId;
   if (typeof recordDeletedTicketInTrash === 'function') {
@@ -6340,13 +6347,18 @@ async function deleteActiveTicket() {
     archiveClosedCount--;
   }
   tickets = tickets.filter(t => t.id !== toDelete);
+  const schedRes = (typeof removeDeletedTicketFromUpcomingSchedule === 'function')
+    ? removeDeletedTicketFromUpcomingSchedule(toDelete)
+    : { changed: false, removedItems: 0, unlinkedItems: 0 };
+  const finalLabel = schedRes.changed ? `${baseLabel} (+ הוסרה מהלו״ז)` : baseLabel;
+
   invalidatePerfCaches();
   enqueueOfflineOp({ type: 'delete_ticket', key: toDelete });
   saveLocalCache();
   closeWorkModal();
   syncDirectoryControls();
   renderAll();
-  startUndoWindow(snap, label);
+  startUndoWindow(snap, finalLabel);
 }
 
 function selectWorkStatus(st) {
