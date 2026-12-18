@@ -1,4 +1,4 @@
-// Perach App Features v34
+// Perach App Features v38
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -3670,6 +3670,9 @@ function debounceUi(key, fn, delay = 130) {
 
 function renderAll() {
   if (!isAuthenticatedSession) return;
+  if (typeof renderUpcomingScheduleTopBanner === 'function') {
+    renderUpcomingScheduleTopBanner();
+  }
   if (editMode === 'teacher') {
     renderTeacherView();
     return;
@@ -4346,6 +4349,7 @@ function renderTechView() {
 
   const homeBar = document.getElementById('homeRegionBarTech');
   if (homeBar) homeBar.innerHTML = buildHomeRegionBarHtml();
+  if (typeof renderUpcomingScheduleTopBanner === 'function') renderUpcomingScheduleTopBanner();
 
   const effectiveReg = (selectedReg !== 'ALL')
     ? selectedReg
@@ -4401,6 +4405,7 @@ function renderLeadView() {
 
   const homeBar = document.getElementById('homeRegionBarLead');
   if (homeBar) homeBar.innerHTML = buildHomeRegionBarHtml();
+  if (typeof renderUpcomingScheduleTopBanner === 'function') renderUpcomingScheduleTopBanner();
 
   const effectiveReg = (regFilter !== 'ALL')
     ? regFilter
@@ -6111,11 +6116,21 @@ async function deleteActiveTicket() {
   const targetTicket = tickets.find(t => t.id === activeWorkTicketId);
   if (!targetTicket) return;
 
+  if (!confirm(`למחוק את הקריאה "${targetTicket.title}"?\n(הקריאה תישמר אוטומטית בסל המחזור וניתן יהיה לשחזר אותה בכל עת)`)) {
+    return;
+  }
+
   await flushPreviousUndoIfPending();
   const label = `נמחקה קריאה: ${targetTicket.title}`;
   const snap = cloneStateSnapshot(label);
 
   const toDelete = activeWorkTicketId;
+  if (typeof recordDeletedTicketInTrash === 'function') {
+    recordDeletedTicketInTrash(targetTicket);
+  }
+  if (targetTicket.status === 'טופלה' && archiveClosedCount > 0) {
+    archiveClosedCount--;
+  }
   tickets = tickets.filter(t => t.id !== toDelete);
   invalidatePerfCaches();
   enqueueOfflineOp({ type: 'delete_ticket', key: toDelete });
