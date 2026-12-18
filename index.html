@@ -742,15 +742,15 @@
   </main>
   </div>
 
-  <!-- ==================== MODAL: ENTER EDIT MODE (2-ROLE PIN UNLOCK) ==================== -->
+  <!-- ==================== MODAL: ROLE SWITCH / ENTER EDIT MODE ==================== -->
   <div id="pinUnlockModal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-4">
       <div class="flex items-center justify-between pb-2.5 border-b border-slate-100">
         <div class="flex items-center gap-2">
           <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center text-lg">🔐</span>
           <div>
-            <h3 class="text-base font-extrabold text-slate-900">כניסה למצב עריכה</h3>
-            <p id="pinUnlockSubtitle" class="text-[11px] text-slate-500">בחר מצב והזן קוד גישה</p>
+            <h3 class="text-base font-extrabold text-slate-900">החלפת תפקיד / מצב עריכה</h3>
+            <p id="pinUnlockSubtitle" class="text-[11px] text-slate-500">תפקידים שכבר אומתו במכשיר עוברים בלחיצה ללא קוד</p>
           </div>
         </div>
         <button onclick="closePinUnlockModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -758,17 +758,20 @@
 
       <!-- Mode Selector (Tech vs Building Lead vs Manager) -->
       <div id="unlockRoleSwitchRow" class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-        <button type="button" id="unlockTab-tech" onclick="selectUnlockTarget('tech')" class="py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70">
+        <button type="button" id="unlockTab-tech" onclick="selectUnlockTarget('tech', true)" class="py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70">
           <span>🛠️</span>
           <span>איש שטח</span>
+          <span id="unlockTabBadge-tech" class="hidden text-[10px]">🔓</span>
         </button>
-        <button type="button" id="unlockTab-teacher" onclick="selectUnlockTarget('teacher')" class="py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70">
+        <button type="button" id="unlockTab-teacher" onclick="selectUnlockTarget('teacher', true)" class="py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 text-slate-600 hover:bg-white/70">
           <span>🏫</span>
           <span>אחראית מבנה</span>
+          <span id="unlockTabBadge-teacher" class="hidden text-[10px]">🔓</span>
         </button>
-        <button type="button" id="unlockTab-manager" onclick="selectUnlockTarget('manager')" class="py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm">
+        <button type="button" id="unlockTab-manager" onclick="selectUnlockTarget('manager', true)" class="py-2 px-1.5 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1 bg-amber-500 text-slate-950 shadow-sm">
           <span>👔</span>
           <span>מנהל אזור</span>
+          <span id="unlockTabBadge-manager" class="hidden text-[10px]">🔓</span>
         </button>
       </div>
 
@@ -777,19 +780,23 @@
       </div>
 
       <form onsubmit="submitPinUnlock(event)" class="space-y-3">
-        <div>
+        <div id="pinUnlockAlreadySavedBox" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5 text-xs font-extrabold text-emerald-900 text-center leading-relaxed">
+          ✅ התפקיד שמור במכשיר זה — אין צורך להזין קוד שוב
+        </div>
+
+        <div id="pinUnlockInputWrap">
           <label class="block text-xs font-bold text-slate-700 mb-1.5 text-center">הקלד קוד גישה:</label>
           <input id="pinUnlockInput" type="password" inputmode="numeric" autocomplete="off" oninput="onPinUnlockTyping()" placeholder="••••" class="w-full text-center tracking-[0.5em] text-2xl font-extrabold bg-slate-50 border-2 border-slate-300 focus:border-teal-600 rounded-xl py-3 outline-none" />
           <p id="pinUnlockError" class="hidden text-center text-xs font-extrabold text-rose-600 mt-1.5">❌ קוד שגוי, נסה שוב</p>
         </div>
 
-        <p class="text-[11px] text-slate-500 text-center leading-relaxed">
-          בתצוגת איש שטח ללא קוד ניתן לעדכן סטטוס של קריאות קיימות ולסמן שקריאה טופלה.
+        <p id="pinUnlockFooterHint" class="text-[11px] text-slate-500 text-center leading-relaxed">
+          לאחר כניסה ראשונה לכל תפקיד, המכשיר זוכר אותו להחלפות הבאות (עד לחיצה על "התנתק").
         </p>
 
         <div class="flex gap-2 pt-1">
-          <button type="submit" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm py-3 rounded-xl shadow transition">🔓 פתח מצב עריכה</button>
-          <button type="button" onclick="closePinUnlockModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-sm">ביטול</button>
+          <button type="submit" id="pinUnlockSubmitBtn" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm py-3 rounded-xl shadow transition">🔓 פתח מצב עריכה</button>
+          <button type="button" onclick="closePinUnlockModal()" class="px-4 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-sm">סגור</button>
         </div>
       </form>
     </div>
@@ -2318,7 +2325,7 @@ NOTIFY pgrst, 'reload schema';</pre>
           </div>
           <div>
             <h3 class="text-base font-extrabold text-slate-900">תפריט וכלים</h3>
-            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 42)</p>
+            <p class="text-[11px] text-slate-500">עמותת פרח • ניהול תחזוקה (גרסה 43)</p>
           </div>
         </div>
         <button type="button" onclick="closeAppMenuModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
@@ -3081,8 +3088,8 @@ NOTIFY pgrst, 'reload schema';</pre>
   </div>
 
   <script src="institutions-data.js?v=perach-split-v38"></script>
-  <script src="app-core.js?v=perach-split-v42"></script>
-  <script src="app-features.js?v=perach-split-v42"></script>
+  <script src="app-core.js?v=perach-split-v43"></script>
+  <script src="app-features.js?v=perach-split-v43"></script>
 
   <!-- ==================== FLOATING DOUBLE-SWIPE / BACK EXIT TOAST ==================== -->
   <div id="exitAppToastBar" class="hidden fixed bottom-24 left-4 right-4 z-[80] max-w-sm mx-auto pointer-events-none">

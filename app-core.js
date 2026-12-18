@@ -1,4 +1,4 @@
-// Perach App Core v42
+// Perach App Core v43
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -30,6 +30,7 @@ const STORAGE_KEY_TECH_PIN = 'perach_shomron_tech_pin_v5';
 const SESSION_EDIT_MODE_KEY = 'perach_shomron_edit_mode_v5';
 const SESSION_AUTH_KEY = 'perach_shomron_authenticated_v5';
 const STORAGE_KEY_PERSISTENT_AUTH = 'perach_shomron_persistent_auth_v1';
+const STORAGE_KEY_UNLOCKED_ROLES = 'perach_shomron_unlocked_roles_v1';
 const SESSION_DAILY_ROUTE_OPEN_KEY = 'perach_shomron_daily_route_open_v1';
 const SESSION_DAILY_ROUTE_TAB_KEY = 'perach_shomron_daily_route_tab_v1';
 
@@ -1119,7 +1120,7 @@ async function downloadFullJsonBackup() {
   const datePart = nowIso.slice(0, 10);
   const backupObj = {
     app: 'perach-maintenance',
-    version: 42,
+    version: 43,
     exported_at: nowIso,
     regions: regionsList,
     managers: areaManagersList,
@@ -1770,6 +1771,88 @@ function getExpectedPinForEditMode(mode) {
   return currentTechPin;
 }
 
+function unlockTargetToEditMode(target) {
+  if (target === 'manager') return 'manager';
+  if (target === 'teacher') return 'teacher';
+  return 'view';
+}
+
+function editModeToUnlockTarget(mode) {
+  if (mode === 'manager') return 'manager';
+  if (mode === 'teacher') return 'teacher';
+  return 'tech';
+}
+
+function readUnlockedRolesMap() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_UNLOCKED_ROLES);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch (e) {}
+  return {};
+}
+
+function writeUnlockedRolesMap(map) {
+  try {
+    localStorage.setItem(STORAGE_KEY_UNLOCKED_ROLES, JSON.stringify(map || {}));
+  } catch (e) {}
+}
+
+function rememberUnlockedRole(mode, enteredPin = '') {
+  if (mode !== 'manager' && mode !== 'teacher' && mode !== 'view') return;
+  const pinToSave = String(enteredPin || getExpectedPinForEditMode(mode) || '').trim();
+  if (pinToSave.length < 4) return;
+  const map = readUnlockedRolesMap();
+  map[mode] = pinToSave;
+  writeUnlockedRolesMap(map);
+}
+
+function clearUnlockedRoles() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_UNLOCKED_ROLES);
+  } catch (e) {}
+}
+
+function isRoleDirectlyRemembered(mode) {
+  if (mode !== 'manager' && mode !== 'teacher' && mode !== 'view') return false;
+  const map = readUnlockedRolesMap();
+  const savedPin = map[mode];
+  const expectedPin = getExpectedPinForEditMode(mode);
+  return Boolean(savedPin && expectedPin && String(savedPin).trim() === String(expectedPin).trim());
+}
+
+function isRoleRememberedUnlocked(mode) {
+  if (isRoleDirectlyRemembered(mode)) return true;
+  // Verified Area Manager on this device can freely switch to any role & back without re-entering codes
+  if (isRoleDirectlyRemembered('manager')) return true;
+  return false;
+}
+
+function getRememberedPinForMode(mode) {
+  const map = readUnlockedRolesMap();
+  if (isRoleDirectlyRemembered(mode)) return String(map[mode]).trim();
+  if (isRoleDirectlyRemembered('manager')) return String(getExpectedPinForEditMode(mode) || '').trim();
+  return '';
+}
+
+function pruneInvalidUnlockedRoles() {
+  const map = readUnlockedRolesMap();
+  let changed = false;
+  ['manager', 'teacher', 'view'].forEach(m => {
+    if (map[m] !== undefined) {
+      const expected = getExpectedPinForEditMode(m);
+      if (!expected || String(map[m]).trim() !== String(expected).trim()) {
+        delete map[m];
+        changed = true;
+      }
+    }
+  });
+  if (changed) writeUnlockedRolesMap(map);
+}
+
 function savePersistentAuth(mode, enteredPin = '') {
   try {
     const pinToSave = String(enteredPin || getExpectedPinForEditMode(mode) || '').trim();
@@ -1803,6 +1886,7 @@ function readPersistentAuth() {
 }
 
 function validatePersistentAuthAgainstActivePins() {
+  pruneInvalidUnlockedRoles();
   if (!isAuthenticatedSession) return;
   const saved = readPersistentAuth();
   if (!saved || saved.mode !== editMode) return;
@@ -1836,6 +1920,7 @@ function completeGateLogin(targetMode, enteredPin = '') {
     sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
   } catch (e) {}
   savePersistentAuth(editMode, enteredPin);
+  rememberUnlockedRole(editMode, enteredPin);
 
   const err = document.getElementById('gatePinError');
   if (err) err.classList.add('hidden');
@@ -1863,24 +1948,31 @@ function initEditModeState() {
       currentTechPin = String(savedTechPin).trim();
     }
 
+    pruneInvalidUnlockedRoles();
+
     const savedAuth = sessionStorage.getItem(SESSION_AUTH_KEY) === '1';
     const savedMode = sessionStorage.getItem(SESSION_EDIT_MODE_KEY);
+    const persisted = readPersistentAuth();
+
     if (savedAuth && (savedMode === 'manager' || savedMode === 'teacher' || savedMode === 'view')) {
       isAuthenticatedSession = true;
       editMode = savedMode;
       scheduleEditUnlocked = sessionStorage.getItem(SESSION_SCHEDULE_EDIT_KEY) === '1';
-    } else {
-      const persisted = readPersistentAuth();
-      if (persisted && persisted.pin === getExpectedPinForEditMode(persisted.mode)) {
-        isAuthenticatedSession = true;
-        editMode = persisted.mode;
-        scheduleEditUnlocked = false;
-        sessionStorage.setItem(SESSION_AUTH_KEY, '1');
-        sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
-      } else {
-        isAuthenticatedSession = false;
-        editMode = 'view';
+      if (persisted && persisted.mode === editMode && persisted.pin === getExpectedPinForEditMode(editMode)) {
+        rememberUnlockedRole(editMode, persisted.pin);
+      } else if (!isRoleDirectlyRemembered(editMode)) {
+        rememberUnlockedRole(editMode, getExpectedPinForEditMode(editMode));
       }
+    } else if (persisted && persisted.pin === getExpectedPinForEditMode(persisted.mode)) {
+      isAuthenticatedSession = true;
+      editMode = persisted.mode;
+      scheduleEditUnlocked = false;
+      sessionStorage.setItem(SESSION_AUTH_KEY, '1');
+      sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
+      rememberUnlockedRole(editMode, persisted.pin);
+    } else {
+      isAuthenticatedSession = false;
+      editMode = 'view';
     }
   } catch (e) {
     isAuthenticatedSession = false;
@@ -2092,15 +2184,43 @@ function requireTicketOpenMode(actionFn) {
   return false;
 }
 
-function selectUnlockTarget(target) {
+function updateUnlockRoleBadges() {
+  ['tech', 'teacher', 'manager'].forEach(t => {
+    const badge = document.getElementById('unlockTabBadge-' + t);
+    if (!badge) return;
+    const mode = unlockTargetToEditMode(t);
+    badge.classList.toggle('hidden', !isRoleRememberedUnlocked(mode));
+  });
+}
+
+function getRoleDisplayNameHe(target) {
+  if (target === 'manager') return 'מנהל אזור';
+  if (target === 'teacher') return 'אחראית מבנה';
+  return 'איש שטח';
+}
+
+function selectUnlockTarget(target, isUserClick = false) {
   if (unlockTargetLocked && target !== selectedUnlockTarget) return;
   selectedUnlockTarget = target;
+  const targetMode = unlockTargetToEditMode(target);
+  const remembered = isRoleRememberedUnlocked(targetMode);
+
+  // Instant 1-tap switch when user taps another role that is already remembered on this device
+  if (isUserClick && remembered && targetMode !== editMode) {
+    completePinUnlock(targetMode, getRememberedPinForMode(targetMode), false);
+    return;
+  }
+
   const techTab = document.getElementById('unlockTab-tech');
   const mgrTab = document.getElementById('unlockTab-manager');
   const tchTab = document.getElementById('unlockTab-teacher');
   const infoBox = document.getElementById('pinUnlockRoleInfo');
   const err = document.getElementById('pinUnlockError');
+  const inpWrap = document.getElementById('pinUnlockInputWrap');
+  const savedBox = document.getElementById('pinUnlockAlreadySavedBox');
+  const submitBtn = document.getElementById('pinUnlockSubmitBtn');
   if (err) err.classList.add('hidden');
+  updateUnlockRoleBadges();
 
   if (techTab) {
     techTab.className = (target === 'tech')
@@ -2134,15 +2254,55 @@ function selectUnlockTarget(target) {
   }
 
   const inp = document.getElementById('pinUnlockInput');
-  if (inp) {
-    inp.value = '';
-    inp.focus();
+  if (remembered) {
+    if (inpWrap) inpWrap.classList.add('hidden');
+    if (savedBox) {
+      savedBox.classList.remove('hidden');
+      if (targetMode === editMode && !pendingEditAction) {
+        savedBox.textContent = `✅ אתה כבר במצב ${getRoleDisplayNameHe(target)} (שמור במכשיר) — לחץ למעלה על תפקיד אחר למעבר מיידי`;
+      } else {
+        savedBox.textContent = `✅ תפקיד ${getRoleDisplayNameHe(target)} כבר מאומת במכשיר — אין צורך להזין קוד שוב`;
+      }
+    }
+    if (submitBtn) {
+      if (targetMode === editMode && !pendingEditAction) {
+        submitBtn.classList.add('hidden');
+      } else {
+        submitBtn.classList.remove('hidden');
+        submitBtn.textContent = `⚡ עבור מיד ל${getRoleDisplayNameHe(target)}`;
+      }
+    }
+  } else {
+    if (inpWrap) inpWrap.classList.remove('hidden');
+    if (savedBox) savedBox.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.classList.remove('hidden');
+      submitBtn.textContent = `🔓 כניסה ל${getRoleDisplayNameHe(target)}`;
+    }
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
   }
 }
 
 function openPinUnlockModal(actionFn = null, defaultTarget = 'manager', lockTarget = false) {
   pendingEditAction = actionFn;
   unlockTargetLocked = Boolean(lockTarget);
+
+  // If an action requires a specific role that is ALREADY remembered on this device, switch instantly without prompting for PIN!
+  if (typeof actionFn === 'function') {
+    const reqMode = unlockTargetToEditMode(defaultTarget);
+    if (isRoleRememberedUnlocked(reqMode)) {
+      completePinUnlock(reqMode, getRememberedPinForMode(reqMode), false);
+      return;
+    }
+    if (!lockTarget && defaultTarget === 'teacher' && isRoleRememberedUnlocked('manager')) {
+      completePinUnlock('manager', getRememberedPinForMode('manager'), false);
+      return;
+    }
+  }
+
   const inp = document.getElementById('pinUnlockInput');
   const err = document.getElementById('pinUnlockError');
   const sub = document.getElementById('pinUnlockSubtitle');
@@ -2151,11 +2311,14 @@ function openPinUnlockModal(actionFn = null, defaultTarget = 'manager', lockTarg
   if (sub) {
     sub.textContent = lockTarget
       ? 'פעולה זו זמינה למנהלי אזור בלבד'
-      : 'בחר תפקיד והזן קוד גישה';
+      : 'תפקידים שכבר אומתו במכשיר (🔓) עוברים בלחיצה ללא קוד';
   }
-  selectUnlockTarget(defaultTarget);
+  selectUnlockTarget(defaultTarget, false);
   document.getElementById('pinUnlockModal').classList.remove('hidden');
-  setTimeout(() => { if (inp) inp.focus(); }, 60);
+  const targetMode = unlockTargetToEditMode(defaultTarget);
+  if (!isRoleRememberedUnlocked(targetMode)) {
+    setTimeout(() => { if (inp) inp.focus(); }, 60);
+  }
 }
 
 function closePinUnlockModal() {
@@ -2199,7 +2362,7 @@ function onPinUnlockTyping() {
   const entered = inp.value.trim();
   const res = evaluateEnteredPin(entered);
   if (res && res.ok) {
-    completePinUnlock(res.mode, entered);
+    completePinUnlock(res.mode, entered, true);
     return;
   }
   const expectedPin = getExpectedPinForUnlockTarget(selectedUnlockTarget);
@@ -2213,12 +2376,17 @@ function onPinUnlockTyping() {
 
 function submitPinUnlock(e) {
   e.preventDefault();
+  const targetMode = unlockTargetToEditMode(selectedUnlockTarget);
+  if (isRoleRememberedUnlocked(targetMode)) {
+    completePinUnlock(targetMode, getRememberedPinForMode(targetMode), false);
+    return;
+  }
   const inp = document.getElementById('pinUnlockInput');
   const err = document.getElementById('pinUnlockError');
   const entered = (inp ? inp.value : '').trim();
   const res = evaluateEnteredPin(entered);
   if (res && res.ok) {
-    completePinUnlock(res.mode, entered);
+    completePinUnlock(res.mode, entered, true);
   } else {
     if (err) {
       err.textContent = (res && res.reason) ? res.reason : '❌ קוד שגוי לתפקיד שנבחר, נסה שוב';
@@ -2231,7 +2399,7 @@ function submitPinUnlock(e) {
   }
 }
 
-function completePinUnlock(targetMode, enteredPin = '') {
+function completePinUnlock(targetMode, enteredPin = '', rememberDirect = true) {
   resetAllCollapsibleStatesToMinimized();
   isAuthenticatedSession = true;
   editMode = targetMode;
@@ -2240,6 +2408,9 @@ function completePinUnlock(targetMode, enteredPin = '') {
     sessionStorage.setItem(SESSION_EDIT_MODE_KEY, editMode);
   } catch (e) {}
   savePersistentAuth(editMode, enteredPin);
+  if (rememberDirect) {
+    rememberUnlockedRole(editMode, enteredPin);
+  }
   const actionToRun = pendingEditAction;
   pendingEditAction = null;
   unlockTargetLocked = false;
@@ -2269,6 +2440,7 @@ function lockEditMode() {
     sessionStorage.removeItem(SESSION_SCHEDULE_EDIT_KEY);
   } catch (e) {}
   clearPersistentAuth();
+  clearUnlockedRoles();
   ['workModal', 'directoryModal', 'addressModal', 'changePinModal', 'newTicketModal', 'shoppingModal', 'shoppingRouteModal', 'shopNoTicketPromptModal', 'shoppingLinkTicketModal', 'sqlModal', 'whatsappHubModal', 'reportScannerModal', 'installHelpModal', 'transferTicketModal', 'waMultiReportModal', 'appMenuModal', 'dailyRouteModal', 'myInstitutionsModal', 'teacherTicketUpdateModal', 'completionCardModal', 'backupRestoreModal', 'upcomingScheduleModal', 'schedulePinModal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
@@ -2366,6 +2538,7 @@ async function submitChangePin(e) {
   if (changePinTarget === 'tech') {
     currentTechPin = next;
     try { localStorage.setItem(STORAGE_KEY_TECH_PIN, currentTechPin); } catch (err) {}
+    pruneInvalidUnlockedRoles();
     enqueueOfflineOp({
       type: 'upsert_directory',
       key: 'tech_pin_code',
@@ -2375,6 +2548,7 @@ async function submitChangePin(e) {
   } else if (changePinTarget === 'teacher') {
     currentTeacherPin = next;
     try { localStorage.setItem(STORAGE_KEY_TEACHER_PIN, currentTeacherPin); } catch (err) {}
+    pruneInvalidUnlockedRoles();
     enqueueOfflineOp({
       type: 'upsert_directory',
       key: 'teacher_pin_code',
@@ -2384,7 +2558,10 @@ async function submitChangePin(e) {
   } else {
     currentManagerPin = next;
     try { localStorage.setItem(STORAGE_KEY_MANAGER_PIN, currentManagerPin); } catch (err) {}
-    if (editMode === 'manager') savePersistentAuth('manager', currentManagerPin);
+    if (editMode === 'manager') {
+      savePersistentAuth('manager', currentManagerPin);
+      rememberUnlockedRole('manager', currentManagerPin);
+    }
     enqueueOfflineOp({
       type: 'upsert_directory',
       key: 'manager_pin_code',
