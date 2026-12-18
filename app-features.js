@@ -1,4 +1,4 @@
-// Perach App Features v43
+// Perach App Features v44
 // ==================== SAFE SELF-CONTAINED URL & SHARE FALLBACKS ====================
 function safeGetAppBaseUrl() {
   try {
@@ -1457,6 +1457,9 @@ async function saveTicket(ticketObj, undoLabel = '', closedByOverride = '') {
 
   invalidatePerfCaches();
   enqueueOfflineOp({ type: 'upsert_ticket', key: enriched.id, payload: dbPayload });
+  if (typeof syncUpcomingScheduleForTicketStatus === 'function') {
+    syncUpcomingScheduleForTicketStatus(enriched, prevStatus);
+  }
   saveLocalCache();
   syncDirectoryControls();
   renderAll();

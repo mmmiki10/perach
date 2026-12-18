@@ -1,4 +1,4 @@
-// Perach App Core v43
+// Perach App Core v44
 const SUPABASE_URL = 'https://bupnqiwzqdceaizgcnjl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bnXBzApIuye-o0MlfMFXuA_5j5f_hfX';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -116,6 +116,9 @@ let customMaterialsList = [];
 let editingScheduleItemId = null;
 let pendingSchedulePinAction = null;
 let usDraftTicketIds = new Set();
+let usAutoTicketUserTouched = false;
+let usAutoTicketCatTouched = false;
+let usAutoTicketPrioTouched = false;
 let pendingImportedBackup = null;
 let offlineOutbox = [];
 let ticketMetaMap = {};
@@ -4223,7 +4226,7 @@ function computeLightStateFingerprint() {
   const mdSig = materialsDictionary.map(r => `${r.id}|${r.label}|${(r.keywords || []).join(',')}|${(r.materials || []).join(',')}`).join('~') + '::' + customMaterialsList.join('|');
   const shSig = shoppingItems.map(s => `${s.id}|${s.name}|${s.qty}|${s.category}|${s.gardenId || ''}|${s.ticketId || ''}|${s.status}`).join('~');
   const trSig = deletedTicketsTrash.map(x => `${x.id}|${x.deleted_at || ''}`).join('~');
-  const usSig = upcomingSchedule.map(x => `${x.id}|${x.date}|${x.region}|${x.gardenId}|${x.assignedTo}|${(x.ticketIds || []).join(',')}|${x.done ? 1 : 0}|${x.timeSlot || ''}|${x.notes || ''}`).join('~');
+  const usSig = upcomingSchedule.map(x => `${x.id}|${x.date}|${x.region}|${x.gardenId}|${x.assignedTo}|${(x.ticketIds || []).join(',')}|${x.autoCreatedTicketId || ''}|${x.done ? 1 : 0}|${x.timeSlot || ''}|${x.notes || ''}`).join('~');
   const pSig = `${currentManagerPin}|${currentTeacherPin}|${currentTechPin}|${archiveClosedCount}`;
   return `${tickets.length}#${tSig}##${gardensList.length}#${gSig}##${rSig}##${mSig}##${sSig}##${tmSig}##${mdSig}##${shSig}##${trSig}##${usSig}##${pSig}`;
 }
@@ -9962,6 +9965,7 @@ function normalizeUpcomingScheduleItem(raw, idx = 0) {
     address: String(raw.address || '').trim(),
     ticketIds,
     ticketTitles,
+    autoCreatedTicketId: String(raw.autoCreatedTicketId || '').trim(),
     assignedTo: String(raw.assignedTo || '').trim(),
     timeSlot: String(raw.timeSlot || '').trim(),
     notes: String(raw.notes || '').trim(),
@@ -10000,6 +10004,8 @@ async function persistUpcomingScheduleState(undoSnap = null, actionLabel = 'עו
   const payload = [{ key: 'upcoming_schedule', value: upcomingSchedule, updated_at: new Date().toISOString() }];
   enqueueOfflineOp({ type: 'upsert_directory', key: 'upcoming_schedule', payload });
   saveLocalCache();
+  syncDirectoryControls();
+  renderAll();
   updateUpcomingScheduleMenuUi();
   renderUpcomingScheduleTopBanner();
   const usModal = document.getElementById('upcomingScheduleModal');
@@ -10333,6 +10339,9 @@ function setUsQuickDateOffset(daysOffset) {
 function initUpcomingScheduleFormDefaults() {
   editingScheduleItemId = null;
   usDraftTicketIds = new Set();
+  usAutoTicketUserTouched = false;
+  usAutoTicketCatTouched = false;
+  usAutoTicketPrioTouched = false;
 
   const titleEl = document.getElementById('usFormTitle');
   const submitBtn = document.getElementById('usSubmitBtn');
@@ -10362,6 +10371,7 @@ function initUpcomingScheduleFormDefaults() {
   populateUsFormGardens();
   populateUsFormAssignees();
   renderUsFormTicketsPicker();
+  syncUsAutoTicketBoxUi();
 }
 
 function resetUpcomingScheduleForm() {
@@ -10373,9 +10383,11 @@ function onUsFormRegionChange() {
   const searchInp = document.getElementById('usGardenSearch');
   if (searchInp) searchInp.value = '';
   usDraftTicketIds = new Set();
+  usAutoTicketUserTouched = false;
   populateUsFormGardens();
   populateUsFormAssignees();
   renderUsFormTicketsPicker();
+  syncUsAutoTicketBoxUi();
 }
 
 function populateUsFormGardens(preferredGardenId = '') {
@@ -10456,14 +10468,173 @@ function onUsFormGardenChange() {
   }
   if (!editingScheduleItemId) {
     usDraftTicketIds = new Set();
+    usAutoTicketUserTouched = false;
   }
   renderUsFormTicketsPicker();
+  syncUsAutoTicketBoxUi();
 }
 
 function toggleUsDraftTicket(ticketId) {
   if (usDraftTicketIds.has(ticketId)) usDraftTicketIds.delete(ticketId);
   else usDraftTicketIds.add(ticketId);
   renderUsFormTicketsPicker();
+  syncUsAutoTicketBoxUi();
+}
+
+function guessScheduleTicketCategory(text) {
+  const lower = String(text || '').toLowerCase();
+  if (['מפוח', 'גיזום', 'עשבייה', 'עשביה', 'עלים', 'ניקוי חצר', 'ניקיון חצר', 'חצר', 'הצללה'].some(w => lower.includes(w))) {
+    return 'בטיחות וחצר';
+  }
+  return guessShoppingCategoryFromText(text);
+}
+
+function guessScheduleTicketPriority(text) {
+  const lower = String(text || '').toLowerCase();
+  if (['דחוף', 'דחופה', 'בהול', 'סכנה', 'הצפה', 'אין מים', 'אין חשמל', 'קצר', 'שער פתוח', 'לא ננעל'].some(w => lower.includes(w))) {
+    return 'דחופה';
+  }
+  if (['גבוהה', 'חשוב', 'בהקדם', 'תקוע'].some(w => lower.includes(w))) {
+    return 'גבוהה';
+  }
+  return 'רגילה';
+}
+
+function onUsNotesInputChange() {
+  syncUsAutoTicketBoxUi();
+}
+
+function onUsAutoTicketCheckboxChange() {
+  usAutoTicketUserTouched = true;
+  syncUsAutoTicketBoxUi();
+}
+
+function applyUsDetectedGarden(gardenId) {
+  const g = getAllSearchableGardens().find(x => x.id === gardenId);
+  if (!g) return;
+  const regSel = document.getElementById('usRegionSelect');
+  if (g.region && regSel && Array.from(regSel.options).some(o => o.value === g.region)) {
+    regSel.value = g.region;
+    populateUsFormAssignees();
+  }
+  const searchInp = document.getElementById('usGardenSearch');
+  if (searchInp) searchInp.value = '';
+  populateUsFormGardens(g.id);
+  onUsFormGardenChange();
+}
+
+function syncUsAutoTicketBoxUi() {
+  const box = document.getElementById('usAutoTicketBox');
+  const existingBanner = document.getElementById('usExistingAutoTicketBanner');
+  const cbLabel = document.getElementById('usAutoOpenTicketLabel');
+  const cb = document.getElementById('usAutoOpenTicketCheckbox');
+  const hint = document.getElementById('usAutoTicketHint');
+  const dupHint = document.getElementById('usAutoTicketDupHint');
+  const fieldsRow = document.getElementById('usAutoTicketFieldsRow');
+  const catSel = document.getElementById('usAutoTicketCategory');
+  const prioSel = document.getElementById('usAutoTicketPriority');
+  const detectedBox = document.getElementById('usDetectedGardenHint');
+  if (!box || !cb) return;
+
+  const gId = (document.getElementById('usGardenSelect')?.value || '').trim();
+  const notesVal = (document.getElementById('usNotesInput')?.value || '').trim();
+  const existingItem = editingScheduleItemId ? upcomingSchedule.find(x => x.id === editingScheduleItemId) : null;
+  const linkedAutoTk = (existingItem && existingItem.autoCreatedTicketId)
+    ? tickets.find(x => String(x.id) === String(existingItem.autoCreatedTicketId))
+    : null;
+
+  // If no institution selected yet, offer 1-tap detection if user wrote a garden name inside notes
+  if (!gId) {
+    box.classList.add('hidden');
+    if (detectedBox) {
+      const detectedG = notesVal ? matchInstitutionInShoppingLine(notesVal) : null;
+      if (detectedG) {
+        detectedBox.innerHTML = `
+          <button type="button" onclick="applyUsDetectedGarden('${escapeAttr(detectedG.id)}')" class="w-full text-right bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 text-[11px] font-extrabold flex items-center justify-between gap-2 transition">
+            <span>💡 זוהה מוסד בטקסט: <b>${escapeHtml(gardenNameWithAddressText(detectedG))}</b></span>
+            <span class="shrink-0 bg-amber-400 text-slate-950 px-2 py-0.5 rounded-lg">בחר ופתח קריאה ◀</span>
+          </button>
+        `;
+        detectedBox.classList.remove('hidden');
+      } else {
+        detectedBox.classList.add('hidden');
+        detectedBox.innerHTML = '';
+      }
+    }
+    return;
+  }
+
+  if (detectedBox) {
+    detectedBox.classList.add('hidden');
+    detectedBox.innerHTML = '';
+  }
+
+  box.classList.remove('hidden');
+
+  // Editing an item that ALREADY auto-created a ticket -> show linked banner & avoid duplicate creation
+  if (linkedAutoTk) {
+    if (existingBanner) {
+      existingBanner.innerHTML = `🔗 משויכת לקריאה <b>${escapeHtml(linkedAutoTk.id)}</b> (״${escapeHtml(linkedAutoTk.title)}״) — שמירת השינויים תעדכן את הקריאה הקיימת ולא תפתח קריאה כפולה.`;
+      existingBanner.classList.remove('hidden');
+    }
+    if (cbLabel) cbLabel.classList.add('hidden');
+    if (dupHint) dupHint.classList.add('hidden');
+    if (fieldsRow) fieldsRow.classList.remove('hidden');
+    if (catSel && !usAutoTicketCatTouched && linkedAutoTk.category) catSel.value = linkedAutoTk.category;
+    if (prioSel && !usAutoTicketPrioTouched && linkedAutoTk.priority) prioSel.value = linkedAutoTk.priority;
+    return;
+  }
+
+  if (existingBanner) existingBanner.classList.add('hidden');
+  if (cbLabel) cbLabel.classList.remove('hidden');
+
+  // Default ON when an institution is selected and no existing open ticket is checked; OFF when scheduling existing ticket(s)
+  if (!usAutoTicketUserTouched) {
+    cb.checked = (usDraftTicketIds.size === 0);
+  }
+
+  if (fieldsRow) fieldsRow.classList.toggle('hidden', !cb.checked);
+
+  if (notesVal) {
+    if (catSel && !usAutoTicketCatTouched) {
+      catSel.value = guessScheduleTicketCategory(notesVal);
+    }
+    if (prioSel && !usAutoTicketPrioTouched) {
+      prioSel.value = guessScheduleTicketPriority(notesVal);
+    }
+  }
+
+  if (hint) {
+    if (cb.checked) {
+      hint.textContent = usDraftTicketIds.size > 0
+        ? '✨ בנוסף לקריאות שסומנו למעלה, תיפתח גם קריאה חדשה עבור הפירוט ותקושר ללו״ז.'
+        : '✨ בשמירה תיפתח קריאה חדשה למוסד שנבחר ותקושר ללו״ז (סימון ״בוצע״ יסגור את שתיהן יחד).';
+    } else {
+      hint.textContent = usDraftTicketIds.size > 0
+        ? 'ℹ️ נבחרו כבר קריאות קיימות — סמן כאן רק אם ברצונך לפתוח בנוסף קריאה חדשה.'
+        : 'לא תיפתח קריאה במאגר — יישמר רק כמשימה בלו״ז.';
+    }
+  }
+
+  // Warn if a similar open ticket already exists at this institution
+  if (dupHint) {
+    if (cb.checked && notesVal.length >= 2) {
+      const gObj = getAllSearchableGardens().find(x => x.id === gId);
+      const openAtGarden = gObj ? getActiveTicketsForGardenObj(gObj) : [];
+      const similar = openAtGarden.find(t =>
+        !usDraftTicketIds.has(t.id) &&
+        (matchesSmartSearch(t.title || '', notesVal) || matchesSmartSearch(notesVal, t.title || ''))
+      );
+      if (similar) {
+        dupHint.innerHTML = `⚠️ כבר יש קריאה פתוחה דומה במוסד זה: <b>״${escapeHtml(similar.title)}״</b> (${escapeHtml(similar.id)}) — מומלץ לסמן אותה למעלה במקום לפתוח כפולה.`;
+        dupHint.classList.remove('hidden');
+      } else {
+        dupHint.classList.add('hidden');
+      }
+    } else {
+      dupHint.classList.add('hidden');
+    }
+  }
 }
 
 function renderUsFormTicketsPicker() {
@@ -10529,6 +10700,7 @@ async function submitUpcomingScheduleItem(e) {
   const assigneeVal = (document.getElementById('usAssigneeSelect')?.value || '').trim();
   const timeSlotVal = (document.getElementById('usTimeSlotInput')?.value || '').trim();
   const notesVal = (document.getElementById('usNotesInput')?.value || '').trim();
+  const autoOpenChecked = Boolean(document.getElementById('usAutoOpenTicketCheckbox')?.checked);
 
   if (!dateVal || !regionVal) {
     alert('נא לבחור תאריך ואזור.');
@@ -10544,33 +10716,106 @@ async function submitUpcomingScheduleItem(e) {
     return;
   }
 
+  const isEditing = Boolean(editingScheduleItemId);
+  const existingItem = isEditing ? upcomingSchedule.find(x => x.id === editingScheduleItemId) : null;
+  const existingAutoTkIdx = (existingItem && existingItem.autoCreatedTicketId)
+    ? tickets.findIndex(x => String(x.id) === String(existingItem.autoCreatedTicketId))
+    : -1;
+
+  const shouldCreateNewAutoTicket = Boolean(gObj && existingAutoTkIdx < 0 && autoOpenChecked);
+  if (shouldCreateNewAutoTicket && !notesVal) {
+    alert('נא להזין פירוט עבודה (לדוגמה: מפוח) כדי לפתוח קריאה ברורה במאגר — או הסר את הסימון מ״פתח אוטומטית קריאה״.');
+    document.getElementById('usNotesInput')?.focus();
+    return;
+  }
+
+  await flushPreviousUndoIfPending();
+  const labelTarget = gObj ? gardenDisplayTitle(gObj) : (notesVal || regionVal);
+  let actionLabel = isEditing
+    ? `עודכן בלו״ז: ${labelTarget}`
+    : `נוסף ללו״ז (${formatHebrewScheduleDayHeader(dateVal)}): ${labelTarget}`;
+  const snap = cloneStateSnapshot(actionLabel);
+
+  const nowIso = new Date().toISOString();
+  const resolvedRegion = (gObj && gObj.region) || regionVal;
+  const resolvedGardenKey = gObj
+    ? (gObj._fromTicket && gObj._rawKindergarten && !gObj.address ? gObj._rawKindergarten : gardenTicketKey(gObj))
+    : '';
+  const resolvedTown = (gObj && gObj.town) || 'כללי';
+
   const ticketTitles = {};
   selectedIds.forEach(tid => {
     const tk = tickets.find(x => x.id === tid);
     if (tk) ticketTitles[tid] = tk.title;
   });
 
-  await flushPreviousUndoIfPending();
-  const isEditing = Boolean(editingScheduleItemId);
-  const labelTarget = gObj ? gardenDisplayTitle(gObj) : (notesVal || regionVal);
-  const actionLabel = isEditing
-    ? `עודכן בלו״ז: ${labelTarget}`
-    : `נוסף ללו״ז (${formatHebrewScheduleDayHeader(dateVal)}): ${labelTarget}`;
-  const snap = cloneStateSnapshot(actionLabel);
+  let autoCreatedTicketId = (existingItem && existingItem.autoCreatedTicketId) ? existingItem.autoCreatedTicketId : '';
+  let newlyCreatedUrgentTicket = null;
 
-  const nowIso = new Date().toISOString();
-  const existingItem = isEditing ? upcomingSchedule.find(x => x.id === editingScheduleItemId) : null;
+  if (existingAutoTkIdx >= 0) {
+    // Update the already-linked auto-created ticket instead of opening a duplicate!
+    const prevTk = tickets[existingAutoTkIdx];
+    const chosenCat = document.getElementById('usAutoTicketCategory')?.value || prevTk.category || 'כללי';
+    const chosenPrio = document.getElementById('usAutoTicketPriority')?.value || prevTk.priority || 'רגילה';
+    const updatedTk = {
+      ...prevTk,
+      title: notesVal || prevTk.title,
+      category: chosenCat,
+      priority: chosenPrio,
+      assigned_to: assigneeVal || prevTk.assigned_to || getRegionalAssignee(resolvedRegion),
+      kindergarten: gObj ? resolvedGardenKey : prevTk.kindergarten,
+      town: gObj ? resolvedTown : prevTk.town
+    };
+    tickets[existingAutoTkIdx] = updatedTk;
+    invalidatePerfCaches();
+    enqueueOfflineOp({ type: 'upsert_ticket', key: updatedTk.id, payload: ticketToDbPayload(updatedTk) });
+    if (!selectedIds.includes(updatedTk.id)) selectedIds.push(updatedTk.id);
+    ticketTitles[updatedTk.id] = updatedTk.title;
+    actionLabel += ` (עודכנה קריאה ${updatedTk.id})`;
+  } else if (shouldCreateNewAutoTicket) {
+    // Automatically open a new ticket in the main tickets repository and link it to this schedule item
+    const chosenCat = document.getElementById('usAutoTicketCategory')?.value || guessScheduleTicketCategory(notesVal);
+    const chosenPrio = document.getElementById('usAutoTicketPriority')?.value || guessScheduleTicketPriority(notesVal);
+    const ticketAssignee = assigneeVal || getRegionalAssignee(resolvedRegion);
+    const newTk = {
+      id: generateUniqueTicketId(),
+      town: resolvedTown,
+      kindergarten: resolvedGardenKey,
+      category: chosenCat,
+      title: notesVal,
+      description: `נפתח אוטומטית מהלו״ז (${formatHebrewScheduleDayHeader(dateVal)}${timeSlotVal ? ' • ' + timeSlotVal : ''})`,
+      priority: chosenPrio,
+      status: 'פתוחה',
+      assigned_to: ticketAssignee,
+      materials: [],
+      photo_before: '',
+      photo_after: '',
+      notes: '',
+      created_at: nowIso
+    };
+    tickets.unshift(newTk);
+    invalidatePerfCaches();
+    enqueueOfflineOp({ type: 'upsert_ticket', key: newTk.id, payload: ticketToDbPayload(newTk) });
+    selectedIds.push(newTk.id);
+    ticketTitles[newTk.id] = newTk.title;
+    autoCreatedTicketId = newTk.id;
+    actionLabel += ` + נפתחה קריאה ${newTk.id}`;
+    if (newTk.priority === 'דחופה') {
+      newlyCreatedUrgentTicket = newTk;
+    }
+  }
 
   const newItem = normalizeUpcomingScheduleItem({
     id: existingItem ? existingItem.id : makeId('us'),
     date: dateVal,
-    region: (gObj && gObj.region) || regionVal,
+    region: resolvedRegion,
     gardenId: gObj ? gObj.id : '',
     gardenName: gObj ? gardenDisplayTitle(gObj) : '',
     town: gObj ? (gObj.town || '') : '',
     address: gObj ? (gObj.address || '') : '',
     ticketIds: selectedIds,
     ticketTitles: { ...(existingItem ? existingItem.ticketTitles : {}), ...ticketTitles },
+    autoCreatedTicketId,
     assignedTo: assigneeVal,
     timeSlot: timeSlotVal,
     notes: notesVal,
@@ -10587,6 +10832,9 @@ async function submitUpcomingScheduleItem(e) {
 
   resetUpcomingScheduleForm();
   await persistUpcomingScheduleState(snap, `📅 ${actionLabel}`);
+  if (newlyCreatedUrgentTicket) {
+    dispatchUrgentTicketAlert(newlyCreatedUrgentTicket, { fromLocalSave: true });
+  }
 }
 
 function startEditUpcomingScheduleItem(itemId) {
@@ -10599,6 +10847,9 @@ function startEditUpcomingScheduleItem(itemId) {
 
   editingScheduleItemId = item.id;
   usDraftTicketIds = new Set(Array.isArray(item.ticketIds) ? item.ticketIds : []);
+  usAutoTicketUserTouched = false;
+  usAutoTicketCatTouched = false;
+  usAutoTicketPrioTouched = false;
 
   const titleEl = document.getElementById('usFormTitle');
   const submitBtn = document.getElementById('usSubmitBtn');
@@ -10624,6 +10875,7 @@ function startEditUpcomingScheduleItem(itemId) {
   const notesInp = document.getElementById('usNotesInput');
   if (notesInp) notesInp.value = item.notes || '';
 
+  syncUsAutoTicketBoxUi();
   document.getElementById('usEditFormBox')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -10634,10 +10886,115 @@ async function toggleUpcomingScheduleItemDone(itemId) {
   const it = upcomingSchedule[idx];
   const nextDone = !it.done;
   const titleTxt = it.gardenName || it.notes || it.region;
-  const label = nextDone ? `סומן כבוצע בלו״ז: ${titleTxt}` : `הוחזר לפעיל בלו״ז: ${titleTxt}`;
+  let label = nextDone ? `סומן כבוצע בלו״ז: ${titleTxt}` : `הוחזר לפעיל בלו״ז: ${titleTxt}`;
   const snap = cloneStateSnapshot(label);
+
+  // Two-way sync: marking schedule item done closes its linked ticket(s); unmarking reopens them
+  const linkedIds = Array.from(new Set([
+    ...(Array.isArray(it.ticketIds) ? it.ticketIds : []),
+    ...(it.autoCreatedTicketId ? [it.autoCreatedTicketId] : [])
+  ].filter(Boolean)));
+
+  let closedTicketsCount = 0;
+  let reopenedTicketsCount = 0;
+
+  linkedIds.forEach(tid => {
+    const tIdx = tickets.findIndex(x => String(x.id) === String(tid));
+    if (tIdx < 0) return;
+    const tk = tickets[tIdx];
+    if (nextDone && tk.status !== 'טופלה') {
+      const updatedTk = { ...tk, status: 'טופלה' };
+      tickets[tIdx] = updatedTk;
+      recordTicketClosedMeta(updatedTk.id, getCurrentActorLabel(updatedTk));
+      archiveClosedCount++;
+      enqueueOfflineOp({ type: 'upsert_ticket', key: updatedTk.id, payload: ticketToDbPayload(updatedTk) });
+      closedTicketsCount++;
+    } else if (!nextDone && tk.status === 'טופלה') {
+      const updatedTk = { ...tk, status: 'פתוחה' };
+      tickets[tIdx] = updatedTk;
+      clearTicketClosedMeta(updatedTk.id);
+      if (archiveClosedCount > 0) archiveClosedCount--;
+      enqueueOfflineOp({ type: 'upsert_ticket', key: updatedTk.id, payload: ticketToDbPayload(updatedTk) });
+      reopenedTicketsCount++;
+    }
+  });
+
+  if (closedTicketsCount > 0) {
+    invalidatePerfCaches();
+    label += closedTicketsCount === 1 ? ' (+ נסגרה הקריאה)' : ` (+ נסגרו ${closedTicketsCount} קריאות)`;
+  } else if (reopenedTicketsCount > 0) {
+    invalidatePerfCaches();
+    label += reopenedTicketsCount === 1 ? ' (+ נפתחה הקריאה מחדש)' : ` (+ נפתחו ${reopenedTicketsCount} קריאות מחדש)`;
+  }
+
   upcomingSchedule[idx] = { ...it, done: nextDone, updated_at: new Date().toISOString() };
   await persistUpcomingScheduleState(snap, label);
+}
+
+// Two-way sync: closing/reopening a ticket automatically updates any linked schedule item(s)
+function syncUpcomingScheduleForTicketStatus(ticketObj, prevStatus = '') {
+  if (!ticketObj || !ticketObj.id || !Array.isArray(upcomingSchedule) || !upcomingSchedule.length) return false;
+  const tid = String(ticketObj.id);
+  let scheduleChanged = false;
+  const nowIso = new Date().toISOString();
+
+  upcomingSchedule = upcomingSchedule.map(it => {
+    const linkedIds = Array.from(new Set([
+      ...(Array.isArray(it.ticketIds) ? it.ticketIds : []),
+      ...(it.autoCreatedTicketId ? [it.autoCreatedTicketId] : [])
+    ].map(x => String(x || '')).filter(Boolean)));
+
+    if (!linkedIds.includes(tid)) return it;
+
+    let itemDirty = false;
+    const nextTitles = { ...(it.ticketTitles || {}) };
+    if (ticketObj.title && nextTitles[tid] !== ticketObj.title) {
+      nextTitles[tid] = ticketObj.title;
+      itemDirty = true;
+    }
+
+    let nextDone = Boolean(it.done);
+    if (ticketObj.status === 'טופלה') {
+      const allLinkedClosed = linkedIds.every(id => {
+        if (id === tid) return true;
+        const other = tickets.find(x => String(x.id) === id);
+        return !other || other.status === 'טופלה';
+      });
+      if (allLinkedClosed && !nextDone) {
+        nextDone = true;
+        itemDirty = true;
+      }
+    } else if (prevStatus === 'טופלה' && ticketObj.status !== 'טופלה') {
+      if (nextDone) {
+        nextDone = false;
+        itemDirty = true;
+      }
+    }
+
+    if (!itemDirty) return it;
+    scheduleChanged = true;
+    return {
+      ...it,
+      done: nextDone,
+      ticketTitles: nextTitles,
+      updated_at: nowIso
+    };
+  });
+
+  if (scheduleChanged) {
+    enqueueOfflineOp({
+      type: 'upsert_directory',
+      key: 'upcoming_schedule',
+      payload: [{ key: 'upcoming_schedule', value: upcomingSchedule, updated_at: nowIso }]
+    });
+    updateUpcomingScheduleMenuUi();
+    renderUpcomingScheduleTopBanner();
+    const usModal = document.getElementById('upcomingScheduleModal');
+    if (usModal && !usModal.classList.contains('hidden')) {
+      renderUpcomingScheduleModalList();
+    }
+  }
+  return scheduleChanged;
 }
 
 async function deleteUpcomingScheduleItem(itemId) {
@@ -10648,7 +11005,11 @@ async function deleteUpcomingScheduleItem(itemId) {
   const it = upcomingSchedule.find(x => x.id === itemId);
   if (!it) return;
   const titleTxt = it.gardenName || it.notes || it.region;
-  if (!confirm(`למחוק מהלו״ז את "${titleTxt}" (${formatHebrewScheduleDayHeader(it.date)})?`)) return;
+  const hasLinked = (it.ticketIds && it.ticketIds.length > 0) || Boolean(it.autoCreatedTicketId);
+  const confirmMsg = hasLinked
+    ? `למחוק מהלו״ז את "${titleTxt}" (${formatHebrewScheduleDayHeader(it.date)})?\n(הקריאה המקושרת במאגר הקריאות תישאר שמורה)`
+    : `למחוק מהלו״ז את "${titleTxt}" (${formatHebrewScheduleDayHeader(it.date)})?`;
+  if (!confirm(confirmMsg)) return;
 
   await flushPreviousUndoIfPending();
   const snap = cloneStateSnapshot(`הוסר מהלו״ז: ${titleTxt}`);
